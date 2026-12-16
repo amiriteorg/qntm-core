@@ -52,9 +52,13 @@ the README.
 
 ## Not done (Phase 1+ / gaps)
 
-- **Live crawl soak:** the crawler loop is offline-tested only. No continuous run, no 24 h gentle
-  soak on `ultra`/`optimus`, no live `/stats` throughput evidence and no committed soak log; the
-  ADR-0003 rollout gates remain unmet and the crawler is not enabled on qntm.sh.
+- **Live crawl soak:** a 20-second gentle live smoke on 2026-12-16 sampled 256 hashes from the
+  real Mainline DHT and resolved/indexed 3 releases (`discovered=256 resolved=3 failed=0
+  retries=8`, 8 in-flight claims recovered on shutdown; `seen=256 queued=245 retry=8 indexed=3`,
+  schema v2), including `Mystic.Pizza.1988.1080p.BluRay.x264.DTS-FGT` and a 174-peer archive.
+  That proves the wiring only: there is no continuous run, no 24 h gentle soak on
+  `ultra`/`optimus`, no live `/stats` throughput evidence and no committed soak log; the ADR-0003
+  rollout gates remain unmet and the crawler is not enabled on qntm.sh.
 - **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl`, but
   metadata bytes received are not yet metered into the watchdog window (the `MetadataFetcher`
   seam does not expose raw metadata byte counts), so the byte-rate branch of the policy is
@@ -98,8 +102,8 @@ the README.
 ## Known risks / unverified
 
 - Live DHT tests in `qntm-dht/tests/live.rs` and the live spike are ignored by default (need
-  internet/UDP); only the Sintel live run above was measured for the DHT path. The Phase 1 crawl
-  loop has not touched the live DHT yet.
+  internet/UDP); only the Sintel live run and the 20-second crawl smoke above were measured. No
+  multi-hour stability, memory or disk-growth measurement exists yet.
 - `qntm-index` search `total` with `min_seeders` counts filtered hits in the top window rather than
   a full count query; exact total for that filter is not yet guaranteed.
 - No `unsafe` is present; dependency licenses are tracked through lockfile/Cargo metadata, but a

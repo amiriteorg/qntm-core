@@ -58,6 +58,14 @@ in `crates/qntm-cli/tests/spike.rs`; the live test was also re-run successfully 
 on that run; 366 on an earlier run — peer counts vary with the live DHT). No DHT/index benchmark suite is committed yet;
 throughput and latency claims wait for the Phase 1/2 benchmarks listed in `docs/GAPS.md`.
 
+## Phase 1 live smoke (measured 2026-12-16)
+
+A 20-second `--politeness gentle crawl` against the real DHT sampled 256 hashes, resolved and
+indexed 3 releases and exited cleanly (`failed=0`, 8 retry rows, 8 in-flight claims recovered on
+shutdown; `stats` showed schema v2 with `queued=245 indexed=3`). This is a wiring smoke, not a
+soak: no multi-hour run, watchdog byte-rate accounting or retention cycle has been measured live
+yet — see `docs/GAPS.md`.
+
 ## Workspace
 
 ```text
