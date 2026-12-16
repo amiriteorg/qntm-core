@@ -14,7 +14,8 @@ unless stopped. `SIGTERM`/`Ctrl-C` trigger graceful shutdown (in-flight claims r
 The API and crawler share one process, so `/stats` is live while the crawler writes. Sampling is
 bounded: unclaimed `seen` rows above `max_queue` (default 100,000) are trimmed lowest-priority /
 oldest first, and watchdog policy is assessed over a 10-minute rolling window (`Normal`, `Gentle`,
-`Pause`).
+`Pause`). Compose sets `RUST_LOG=info` so watchdog throttle transitions and retention events are
+recorded in `docker logs qntm-core` for the soak report.
 
 Bootstrap on a host:
 

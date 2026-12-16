@@ -21,6 +21,9 @@ services:
         max-file: "5"
     ports:
       - "127.0.0.1:7010:7010"
+    environment:
+      # Keep watchdog transitions, retention and crawler info logs visible in docker logs.
+      RUST_LOG: info
     volumes:
       - /opt/qntm-core/data:/data
     command:
