@@ -50,8 +50,9 @@ torrents=1 files=11 total_bytes=129302391 seen=1 tantivy_docs=1 schema=v1
 ```
 
 The same flow is tested offline with a deterministic `MetadataFetcher` fixture and live (ignored)
-in `crates/qntm-cli/tests/spike.rs`. No DHT/index benchmark suite is committed yet; throughput
-and latency claims wait for the Phase 1/2 benchmarks listed in `docs/GAPS.md`.
+in `crates/qntm-cli/tests/spike.rs`; the live test was also re-run successfully (366 peers that
+run — peer counts vary with the live DHT). No DHT/index benchmark suite is committed yet;
+throughput and latency claims wait for the Phase 1/2 benchmarks listed in `docs/GAPS.md`.
 
 ## Workspace
 

@@ -29,8 +29,9 @@ the README.
   resolved Sintel (Blender Foundation, CC-BY) through the real Mainline DHT: 62 peers, 11 files,
   129,302,391 bytes; parsed as movie; indexed; follow-up search returned 1 hit (`08ada5a7…`).
   The same integration test is committed as `#[ignore]` in `crates/qntm-cli/tests/spike.rs`
-  (`resolves_sintel_from_the_real_dht_into_the_index`); the deterministic offline variant of the
-  same pipeline is part of the default test suite. CLI `stats` on that spike index:
+  (`resolves_sintel_from_the_real_dht_into_the_index`) and was re-run successfully (366 peers
+  observed on that run; peer counts vary with the live DHT); the deterministic offline variant
+  of the same pipeline is part of the default test suite. CLI `stats` on that spike index:
   `torrents=1 files=11 total_bytes=129302391 seen=1 tantivy_docs=1 schema=v1`.
 
 ## Not done (Phase 1+)

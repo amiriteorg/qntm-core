@@ -92,8 +92,28 @@ async fn resolves_sintel_from_the_real_dht_into_the_index() {
     let mut cfg = DhtConfig::with_politeness(qntm_dht::politeness::PolitenessBudget::gentle());
     cfg.metadata_timeout = Duration::from_secs(60);
     let dht = Dht::start(cfg).await.unwrap();
+    // `ready` can be true with a tiny routing table; wait until the bootstrap
+    // refresh has gathered a few nodes so the lookup has real seeds.
+    let warmup = std::time::Instant::now();
+    while dht.status().nodes < 8 && warmup.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     let hash = parse_info_hash(SINTEL).unwrap();
-    let meta = dht.fetch_metadata(hash).await.expect("Sintel metadata over BEP 9");
+    let mut last_error = None;
+    let mut meta = None;
+    for _ in 0..2 {
+        match dht.fetch_metadata(hash).await {
+            Ok(found) => {
+                meta = Some(found);
+                break;
+            }
+            Err(error) => {
+                last_error = Some(error);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+    let meta = meta.unwrap_or_else(|| panic!("Sintel metadata over BEP 9: {:?}", last_error));
     println!(
         "resolved Sintel in {:.1?}: {} files, {} bytes, {} peers",
         started.elapsed(),
