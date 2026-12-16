@@ -1,0 +1,35 @@
+# Private Phase 1 crawler + read-only API on ultra/optimus (ADR-0003).
+# On the host: mkdir -p /opt/qntm-core/data && chown 10001:10001 /opt/qntm-core/data
+#               cd /opt/qntm-core && docker compose -f deploy/private-compose.yml up -d --build
+# The API is bound to loopback only and reached over SSH/Tailscale; nothing is published publicly.
+name: qntm-core
+services:
+  qntm-core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: qntm-core:latest
+    container_name: qntm-core
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    ports:
+      - "127.0.0.1:7010:7010"
+    volumes:
+      - /opt/qntm-core/data:/data
+    command:
+      - "--data-dir"
+      - "/data"
+      - "--politeness"
+      - "gentle"
+      - "crawl"
+      - "--seconds"
+      - "0"
+      - "--listen"
+      - "0.0.0.0:7010"

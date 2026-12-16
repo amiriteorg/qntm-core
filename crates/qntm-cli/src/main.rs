@@ -91,14 +91,17 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    /// Run the Phase 1 crawler loop for a bounded duration (or until Ctrl-C).
+    /// Run the Phase 1 crawler loop for a bounded duration (or until Ctrl-C/SIGTERM).
     Crawl {
-        /// Run for this many seconds, then shut down gracefully.
+        /// Run for this many seconds, then shut down gracefully (0 = until signalled).
         #[arg(long, default_value_t = 60)]
         seconds: u64,
         /// Override metadata fetch concurrency (still bounded by the ADR-0002 ceiling).
         #[arg(long)]
         max_in_flight: Option<usize>,
+        /// Also serve the read-only HTTP API v0 (for `/stats`) on this address while crawling.
+        #[arg(long)]
+        listen: Option<String>,
         /// Print the JSON report instead of a short summary.
         #[arg(long)]
         json: bool,
@@ -143,7 +146,9 @@ async fn main() -> Result<()> {
         }
         Command::Stats { json } => stats(&cli, *json),
         Command::Harvest { seconds, limit } => harvest(&cli, *seconds, *limit).await,
-        Command::Crawl { seconds, max_in_flight, json } => crawl(&cli, *seconds, *max_in_flight, *json).await,
+        Command::Crawl { seconds, max_in_flight, listen, json } => {
+            crawl(&cli, *seconds, *max_in_flight, listen.as_deref(), *json).await
+        }
         Command::Retention { min_seeders, cold_after_days, forget_after_days, json } => {
             retention(&cli, *min_seeders, *cold_after_days, *forget_after_days, *json)
         }
@@ -292,22 +297,46 @@ async fn harvest(cli: &Cli, seconds: u64, limit: usize) -> Result<()> {
     Ok(())
 }
 
-async fn crawl(cli: &Cli, seconds: u64, max_in_flight: Option<usize>, json_out: bool) -> Result<()> {
+async fn crawl(
+    cli: &Cli,
+    seconds: u64,
+    max_in_flight: Option<usize>,
+    listen: Option<&str>,
+    json_out: bool,
+) -> Result<()> {
     let cfg = dht_config(cli, 60)?;
     let dht = Arc::new(Dht::start(cfg).await.context("starting the DHT client")?);
     let index = Arc::new(QntmIndex::open(&cli.data_dir).context("opening the index")?);
+    if let Some(listen) = listen {
+        let state =
+            ApiState::new(Arc::clone(&index)).with_politeness(cli.politeness.budget()).with_dht(Arc::clone(&dht));
+        let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("binding {listen}"))?;
+        eprintln!("qntm-api v{} listening on {}", env!("CARGO_PKG_VERSION"), listener.local_addr()?);
+        tokio::spawn(async move {
+            if let Err(error) = qntm_api::serve(listener, state).await {
+                eprintln!("qntm-api stopped: {error}");
+            }
+        });
+    }
     let mut crawler = CrawlerConfig::for_budget(cli.politeness.budget());
     if let Some(limit) = max_in_flight {
         crawler.max_in_flight = limit;
     }
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let mut handle = tokio::spawn(qntm_crawl::run(dht.clone(), dht, Arc::clone(&index), crawler, shutdown_rx));
-    let deadline = tokio::time::sleep(Duration::from_secs(seconds.max(1)));
+    let deadline = async move {
+        if seconds == 0 {
+            std::future::pending::<()>().await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+        }
+    };
+    tokio::pin!(deadline);
     tokio::select! {
-        _ = deadline => {}
-        _ = tokio::signal::ctrl_c() => {
+        _ = &mut deadline => {}
+        _ = shutdown_signal() => {
             if !json_out {
-                println!("stopping crawler…");
+                println!("stopping crawler");
             }
         }
         result = &mut handle => {
@@ -319,6 +348,29 @@ async fn crawl(cli: &Cli, seconds: u64, max_in_flight: Option<usize>, json_out: 
     let _ = shutdown_tx.send(true);
     let report = handle.await.context("crawler task panicked")??;
     print_report(&report, json_out)
+}
+
+/// Resolve on Ctrl-C or (on Unix) SIGTERM so container stops flush in-flight claims.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn print_report(report: &qntm_crawl::CrawlerReport, json_out: bool) -> Result<()> {

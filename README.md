@@ -66,6 +66,12 @@ shutdown; `stats` showed schema v2 with `queued=245 indexed=3`). This is a wirin
 soak: no multi-hour run, watchdog byte-rate accounting or retention cycle has been measured live
 yet — see `docs/GAPS.md`.
 
+## Deployment
+
+Private crawler/API image and compose live in [deploy/](deploy/); the private soak procedure,
+stats checks, retention-on-copy workflow and cutover gates are in
+[docs/operations.md](docs/operations.md).
+
 ## Workspace
 
 ```text

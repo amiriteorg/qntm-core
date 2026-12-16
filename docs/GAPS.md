@@ -56,9 +56,9 @@ the README.
   real Mainline DHT and resolved/indexed 3 releases (`discovered=256 resolved=3 failed=0
   retries=8`, 8 in-flight claims recovered on shutdown; `seen=256 queued=245 retry=8 indexed=3`,
   schema v2), including `Mystic.Pizza.1988.1080p.BluRay.x264.DTS-FGT` and a 174-peer archive.
-  That proves the wiring only: there is no continuous run, no 24 h gentle soak on
-  `ultra`/`optimus`, no live `/stats` throughput evidence and no committed soak log; the ADR-0003
-  rollout gates remain unmet and the crawler is not enabled on qntm.sh.
+  The private soak service is deployed per [docs/operations.md](operations.md); a 24 h continuous
+  run log, memory/disk measurements and a retention cycle report are still required before the
+  ADR-0003 gates are considered passed. The crawler is not enabled on qntm.sh.
 - **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl`, but
   metadata bytes received are not yet metered into the watchdog window (the `MetadataFetcher`
   seam does not expose raw metadata byte counts), so the byte-rate branch of the policy is

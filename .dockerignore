@@ -1,0 +1,7 @@
+target
+.git
+.agents
+.worktrees
+data
+*.sqlite
+*.sqlite-*

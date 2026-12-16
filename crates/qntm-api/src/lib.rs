@@ -16,8 +16,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use qntm_dht::DhtStatus;
 use qntm_dht::politeness::PolitenessBudget;
+use qntm_dht::{Dht, DhtStatus};
 use qntm_index::{CrawlStats, IndexStats, QntmIndex, SearchHit, SearchQuery, SearchResults};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -71,13 +71,22 @@ impl StreamResolver for EmptyStreamResolver {
 pub struct ApiState {
     pub index: Arc<QntmIndex>,
     pub streams: Arc<dyn StreamResolver>,
+    /// Static status snapshot (tests / callers without a live client).
     pub dht_status: Option<DhtStatus>,
+    /// Live DHT client; when present `/stats` reads its status on each request.
+    pub dht: Option<Arc<Dht>>,
     pub politeness: PolitenessBudget,
 }
 
 impl ApiState {
     pub fn new(index: Arc<QntmIndex>) -> Self {
-        Self { index, streams: Arc::new(EmptyStreamResolver), dht_status: None, politeness: PolitenessBudget::gentle() }
+        Self {
+            index,
+            streams: Arc::new(EmptyStreamResolver),
+            dht_status: None,
+            dht: None,
+            politeness: PolitenessBudget::gentle(),
+        }
     }
 
     pub fn with_streams(mut self, streams: Arc<dyn StreamResolver>) -> Self {
@@ -87,6 +96,12 @@ impl ApiState {
 
     pub fn with_dht_status(mut self, status: Option<DhtStatus>) -> Self {
         self.dht_status = status;
+        self
+    }
+
+    /// Attach a live DHT handle so `/stats` reports current routing/query counters.
+    pub fn with_dht(mut self, dht: Arc<Dht>) -> Self {
+        self.dht = Some(dht);
         self
     }
 
@@ -207,14 +222,9 @@ async fn stats(State(state): State<ApiState>) -> Response {
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, "crawl stats failed");
         }
     };
-    Json(StatsResponse {
-        version: env!("CARGO_PKG_VERSION"),
-        index,
-        crawl,
-        dht: state.dht_status.clone(),
-        politeness: state.politeness,
-    })
-    .into_response()
+    let dht = state.dht.as_ref().map(|dht| dht.status()).or_else(|| state.dht_status.clone());
+    Json(StatsResponse { version: env!("CARGO_PKG_VERSION"), index, crawl, dht, politeness: state.politeness })
+        .into_response()
 }
 
 #[derive(Debug, Serialize)]
