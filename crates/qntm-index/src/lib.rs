@@ -1207,7 +1207,7 @@ mod tests {
             .unwrap();
         assert_eq!(index.queued_count().unwrap(), 4);
         let claimed = index.claim_candidates(1, now, 3, 0.0).unwrap();
-        assert_eq!(claimed[0].info_hash, hash(4), "highest priority becomes fetching");
+        assert_eq!(claimed[0].info_hash, hash(2), "highest priority becomes fetching");
         assert_eq!(index.queued_count().unwrap(), 3);
         assert_eq!(index.trim_queued_above(10).unwrap(), 0);
         assert_eq!(index.trim_queued_above(2).unwrap(), 1, "one excess queued row trimmed");
