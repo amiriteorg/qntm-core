@@ -11,7 +11,10 @@ SQLite). Compose: [deploy/private-compose.yml](../deploy/private-compose.yml). I
 `qntm --politeness gentle crawl --seconds 0 --listen 0.0.0.0:7010`, stores the index and seen-set
 under `/opt/qntm-core/data`, binds the read-only API to `127.0.0.1:7010` only, and restarts
 unless stopped. `SIGTERM`/`Ctrl-C` trigger graceful shutdown (in-flight claims return to retry).
-The API and crawler share one process, so `/stats` is live while the crawler writes.
+The API and crawler share one process, so `/stats` is live while the crawler writes. Sampling is
+bounded: unclaimed `seen` rows above `max_queue` (default 100,000) are trimmed lowest-priority /
+oldest first, and watchdog policy is assessed over a 10-minute rolling window (`Normal`, `Gentle`,
+`Pause`).
 
 Bootstrap on a host:
 

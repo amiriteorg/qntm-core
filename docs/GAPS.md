@@ -25,11 +25,15 @@ the README.
   cold/forget search removal and v1 migration. `qntm-cli stats` and API `/stats` expose crawl and
   cold counters.
 - `qntm-crawl`: Phase 1 crawler loop — counting bloom pre-check (SQLite remains authoritative),
-  priority queue claims, bounded concurrent BEP 9 fetches with per-fetch timeout, exponential
-  retry with max attempts, watchdog policy evaluation (`Normal`/`Gentle`/`Pause`) capping metadata
-  concurrency, periodic retention + sampled seeder re-check, graceful shutdown that returns
-  in-flight claims to retry. Deterministic offline tests cover resolve/index/retry, exhausted
-  failure, shutdown recovery and throttle math. CLI `crawl --seconds N` and `retention` wrap it.
+  priority queue claims, bounded sampled queue (`max_queue = 100_000`, trims lowest-priority /
+  oldest unclaimed rows and keeps retries/fetching), bounded concurrent BEP 9 fetches with
+  per-fetch timeout, exponential retry with max attempts, watchdog policy evaluation on a 10 min
+  rolling window (`Normal`/`Gentle`/`Pause`) capping metadata concurrency, periodic retention +
+  sampled seeder re-check, graceful shutdown that returns in-flight claims to retry. The event
+  loop ticks on `poll_interval` so sampling, trimming, watchdog evaluation and queue claims keep
+  running during long fetches. Deterministic offline tests cover resolve/index/retry, exhausted
+  failure, shutdown recovery, queue trimming, watchdog throttle and throttle math. CLI
+  `crawl --seconds N` and `retention` wrap it.
 - `qntm-api`: `/search`, `/stats` (index stats, crawl counters, DHT status, politeness budget),
   `/torznab?t=caps|search`, `/manifest.json`, Stremio catalog and stream routes (with
   `/{cfg}/...` variants), plus `/health`; tests use the real index via tower `oneshot`. Stream
@@ -67,12 +71,14 @@ the README.
   seam does not expose raw metadata byte counts), so the byte-rate branch of the policy is
   unit-tested but not fed live data. Sampler packet rate is enforced by omnid's pacer; the
   crawler does not count outbound sample traffic in `/stats` beyond DHT status.
-- **Priority signals:** queue priority uses a hash-derived baseline plus age; seeder hotness and
-  explicit requeue boosts are not yet inputs to priority (seeder re-check uses staleness order).
+- **Priority signals:** queue priority uses a hash-derived baseline plus age and trims the
+  lowest-priority/oldest unclaimed rows above `max_queue`; seeder hotness and explicit requeue
+  boosts are not yet inputs to priority (seeder re-check uses staleness order).
 - **Retention scheduling in production:** `retention` CLI and crawler maintenance cadence are
-  tested offline; no nightly job/cron or backup rotation is deployed, and no full retention cycle
-  has run on a real index. Cold releases are removed from Tantivy search but kept in SQLite until
-  forgotten.
+  tested offline; no nightly job/cron or backup rotation is deployed yet. A retention cycle was
+  exercised on a copy (see `docs/soak-2026-12-16.md`); the live soak index has not yet run its
+  first-day production retention call. Cold releases are removed from Tantivy search but kept in
+  SQLite until forgotten.
 - **Parser corpus review:** the 2,000-name fixture is generated from reviewed grammar templates,
   not scraped/curated real-world names from the open web; it broadens regression coverage but
   does not replace a human-reviewed real release corpus (target still ≥ 2,000 reviewed names).

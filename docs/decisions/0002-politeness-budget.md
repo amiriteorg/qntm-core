@@ -50,10 +50,11 @@ Decision:
    - error rate ≥ 0.50 or bandwidth above `max_bytes_per_sec` → `Pause`;
    - error rate ≥ 0.30 or bandwidth above 75% of the ceiling → `Gentle`;
    - otherwise `Normal`.
-   `qntm-crawl` evaluates this on a rolling window and caps metadata concurrency (`Normal`,
-   `Gentle`, `Pause`). Attempts/error-rate throttling is wired offline-tested; metadata byte-rate
-   accounting is still a gap (the fetcher seam does not yet emit raw metadata byte counts — see
-   `docs/GAPS.md`).
+   `qntm-crawl` evaluates this on a 10-minute rolling window (the default `watchdog_window`,
+   matching `min_attempts = 100` at gentle fetch rates) and caps metadata concurrency (`Normal`,
+   `Gentle`, `Pause`). Attempts/error-rate throttling is wired and offline-tested; metadata
+   byte-rate accounting is still a gap (the fetcher seam does not yet emit raw metadata byte
+   counts — see `docs/GAPS.md`).
 
 4. **Other acquisition sources:** any future HTTP crawler in qntm-core (tracker RSS, Torznab,
    IA/IPFS) follows the same posture: explicit timeout, bounded concurrency, robots.txt courtesy,
@@ -78,8 +79,9 @@ Consequences and risks:
 
 - Default behavior is slower than omnid's previous 50 packets/s; tests and live spikes use polite
   rates and must not assume high throughput.
-- The watchdog policy is not yet connected to a running daemon; this is listed in `docs/GAPS.md`
-  and must be wired before any continuous crawl is enabled on `qntm.sh`.
+- The watchdog policy is now connected to `qntm-crawl`'s rolling window; byte-rate accounting is
+  still unwired and listed in `docs/GAPS.md`. Continuous crawling on `qntm.sh` remains gated on
+  ADR-0003 soak/retention approval.
 - Budget changes require updating this ADR, the constant table, and the tests in
   `crates/qntm-dht/src/politeness.rs` + `tests/seams.rs`.
 

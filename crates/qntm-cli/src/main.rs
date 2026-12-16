@@ -378,8 +378,14 @@ fn print_report(report: &qntm_crawl::CrawlerReport, json_out: bool) -> Result<()
         println!("{}", serde_json::to_string_pretty(report)?);
     } else {
         println!(
-            "crawl: discovered={} resolved={} failed={} retries={} throttles={} recovered={}",
-            report.discovered, report.resolved, report.failed, report.retries, report.throttles, report.recovered
+            "crawl: discovered={} resolved={} failed={} retries={} throttles={} recovered={} trimmed={}",
+            report.discovered,
+            report.resolved,
+            report.failed,
+            report.retries,
+            report.throttles,
+            report.recovered,
+            report.trimmed
         );
         println!(
             "seen-set: seen={} queued={} fetching={} retry={} indexed={} failed={} attempts={}",

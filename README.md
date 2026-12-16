@@ -118,9 +118,10 @@ cargo run -p qntm-cli -- serve --listen 127.0.0.1:7010
 
 Politeness presets: `--politeness gentle` (default; 20 packets/s, 8 concurrent BEP 9 fetches),
 `normal` (75/24) and `aggressive` (200/64, opt-in self-host). Values above the compiled-in
-ceilings are rejected before a socket opens. `qntm-crawl` evaluates the watchdog policy over its
-rolling window and reduces/pauses metadata concurrency (error-rate and attempts are wired;
-metadata byte-rate accounting is still a gap — see GAPS).
+ceilings are rejected before a socket opens. `qntm-crawl` evaluates the watchdog policy over a
+10-minute rolling window, reduces/pauses metadata concurrency, and caps the unclaimed queue at
+100,000 hashes (lowest-priority/oldest trimmed; retries/fetching kept). Error-rate throttling is
+wired; metadata byte-rate accounting is still a gap — see GAPS.
 
 Engineering gate (Invincible kit):
 

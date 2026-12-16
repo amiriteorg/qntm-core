@@ -597,8 +597,10 @@ impl QntmIndex {
     }
 
     /// Queue freshly sampled hashes. Existing rows are kept (`INSERT OR IGNORE`),
-    /// so restarts never refetch a hash that is already known.
-    pub fn enqueue_hashes(&self, candidates: &[SeenCandidate], source: &str, now: i64) -> Result<usize> {
+    /// so restarts never refetch a hash that is already known. Routes are recorded
+    /// only when a release is actually indexed (`upsert_torrent`), keeping
+    /// provenance for resolved releases instead of every sampled hash.
+    pub fn enqueue_hashes(&self, candidates: &[SeenCandidate], now: i64) -> Result<usize> {
         let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
         let tx = conn.transaction()?;
         let mut added = 0usize;
@@ -612,16 +614,40 @@ impl QntmIndex {
             )?;
             if inserted > 0 {
                 added += 1;
-                if !source.is_empty() {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO routes (info_hash, source, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)",
-                        params![hash, source, now],
-                    )?;
-                }
             }
         }
         tx.commit()?;
         Ok(added)
+    }
+
+    /// Number of sampled hashes waiting to be claimed (`seen` state).
+    pub fn queued_count(&self) -> Result<u64> {
+        let conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM seen WHERE state = 'seen'", [], |row| row.get(0))?;
+        Ok(count as u64)
+    }
+
+    /// Bound the sampled queue: delete the lowest-priority/oldest unclaimed
+    /// `seen` rows until at most `max_queued` remain. In-flight (`fetching`) and
+    /// backoff (`retry`) rows are never trimmed here.
+    pub fn trim_queued_above(&self, max_queued: usize) -> Result<u64> {
+        let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tx = conn.transaction()?;
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM seen WHERE state = 'seen'", [], |row| row.get(0))?;
+        let excess = count.saturating_sub(max_queued as i64);
+        if excess <= 0 {
+            tx.commit()?;
+            return Ok(0);
+        }
+        let removed = tx.execute(
+            "DELETE FROM seen WHERE rowid IN (
+                 SELECT rowid FROM seen WHERE state = 'seen'
+                 ORDER BY priority ASC, first_seen ASC LIMIT ?1
+             )",
+            params![excess],
+        )?;
+        tx.commit()?;
+        Ok(removed as u64)
     }
 
     /// Reset in-flight claims after a restart so they are retried promptly.
@@ -1078,8 +1104,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = QntmIndex::open(dir.path()).unwrap();
         let now = 1_800_000_000_i64;
-        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.2), candidate(2, 0.9)], "dht", now).unwrap(), 2);
-        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.1)], "dht", now).unwrap(), 0, "seen hashes are not re-queued");
+        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.2), candidate(2, 0.9)], now).unwrap(), 2);
+        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.1)], now).unwrap(), 0, "seen hashes are not re-queued");
 
         let claimed = index.claim_candidates(1, now, 2, 0.0).unwrap();
         assert_eq!(claimed.len(), 1);
@@ -1111,8 +1137,8 @@ mod tests {
         // Aging gives an old low-priority hash a turn ahead of a fresh high-priority one.
         let dir2 = tempfile::tempdir().unwrap();
         let index2 = QntmIndex::open(dir2.path()).unwrap();
-        index2.enqueue_hashes(&[candidate(3, 0.0)], "dht", now - 10 * 86_400).unwrap();
-        index2.enqueue_hashes(&[candidate(4, 0.9)], "dht", now).unwrap();
+        index2.enqueue_hashes(&[candidate(3, 0.0)], now - 10 * 86_400).unwrap();
+        index2.enqueue_hashes(&[candidate(4, 0.9)], now).unwrap();
         let aged = index2.claim_candidates(1, now, 2, 0.2).unwrap();
         assert_eq!(aged[0].info_hash, hash(3));
     }
@@ -1172,6 +1198,30 @@ mod tests {
     }
 
     #[test]
+    fn trims_lowest_priority_queued_rows_without_touching_fetching() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = QntmIndex::open(dir.path()).unwrap();
+        let now = 1_800_000_000_i64;
+        index
+            .enqueue_hashes(&[candidate(1, 0.1), candidate(2, 0.9), candidate(3, 0.5), candidate(4, 0.7)], now)
+            .unwrap();
+        assert_eq!(index.queued_count().unwrap(), 4);
+        let claimed = index.claim_candidates(1, now, 3, 0.0).unwrap();
+        assert_eq!(claimed[0].info_hash, hash(4), "highest priority becomes fetching");
+        assert_eq!(index.queued_count().unwrap(), 3);
+        assert_eq!(index.trim_queued_above(10).unwrap(), 0);
+        assert_eq!(index.trim_queued_above(2).unwrap(), 1, "one excess queued row trimmed");
+        let stats = index.crawl_stats().unwrap();
+        assert_eq!(stats.fetching, 1);
+        assert_eq!(stats.queued, 2);
+        assert_eq!(stats.seen, 3);
+        assert!(!index.seen_contains(&hash(1)).unwrap(), "lowest priority queued row dropped");
+        assert!(index.seen_contains(&hash(2)).unwrap());
+        assert!(index.seen_contains(&hash(3)).unwrap());
+        assert!(index.seen_contains(&hash(4)).unwrap());
+    }
+
+    #[test]
     fn requeue_stale_rechecks_active_releases() {
         let dir = tempfile::tempdir().unwrap();
         let index = QntmIndex::open(dir.path()).unwrap();
@@ -1221,11 +1271,8 @@ mod tests {
         assert_eq!(stats.seen_hashes, 1);
         let crawl = index.crawl_stats().unwrap();
         assert_eq!(crawl.indexed, 1);
-        index.enqueue_hashes(&[candidate(9, 0.5)], "dht", 10).unwrap();
+        index.enqueue_hashes(&[candidate(9, 0.5)], 10).unwrap();
         assert_eq!(index.claim_candidates(10, 10, 2, 0.0).unwrap().len(), 1);
-        assert_eq!(
-            index.enqueue_hashes(&[SeenCandidate { info_hash: [0xaa; 20], priority: 0.4 }], "dht", 10).unwrap(),
-            0
-        );
+        assert_eq!(index.enqueue_hashes(&[SeenCandidate { info_hash: [0xaa; 20], priority: 0.4 }], 10).unwrap(), 0);
     }
 }

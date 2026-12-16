@@ -51,6 +51,9 @@ pub struct CrawlerConfig {
     pub watchdog_window: Duration,
     /// Queue aging bonus per day so old sampled hashes are not starved.
     pub aging_per_day: f64,
+    /// Upper bound for unclaimed sampled hashes; excess lowest-priority rows
+    /// are trimmed per second so discovery keeps fresh hashes without unbounded growth.
+    pub max_queue: usize,
     /// Expected items for sizing the in-memory bloom pre-check.
     pub bloom_expected: usize,
     /// Optional retention policy applied on the maintenance cadence.
@@ -73,8 +76,9 @@ impl Default for CrawlerConfig {
             poll_interval: Duration::from_millis(100),
             idle_wait: Duration::from_millis(250),
             watchdog: WatchdogPolicy::default(),
-            watchdog_window: Duration::from_secs(10),
+            watchdog_window: Duration::from_secs(600),
             aging_per_day: 0.05,
+            max_queue: 100_000,
             bloom_expected: 1_000_000,
             retention: Some(RetentionPolicy::default()),
             recheck_after_secs: Some(7 * 86_400),
@@ -96,6 +100,9 @@ impl CrawlerConfig {
         }
         if self.max_attempts == 0 {
             return Err(CrawlerError::Config("max_attempts must be >= 1".into()));
+        }
+        if self.max_queue == 0 {
+            return Err(CrawlerError::Config("max_queue must be >= 1".into()));
         }
         if self.retry_base_secs == 0 || self.retry_base_secs > self.retry_max_secs {
             return Err(CrawlerError::Config("retry backoff bounds are invalid".into()));
@@ -139,6 +146,8 @@ pub struct CrawlerReport {
     pub throttles: u64,
     /// In-flight rows recovered on startup and shutdown.
     pub recovered: u64,
+    /// Unclaimed sampled hashes dropped to keep the queue bounded.
+    pub trimmed: u64,
     /// Final SQLite seen-set counters.
     pub crawl: CrawlStats,
 }
@@ -205,6 +214,7 @@ where
     let mut window_started = Instant::now();
     let mut throttle = Throttle::Normal;
     let mut last_maintenance = Instant::now();
+    let mut last_trim = Instant::now();
     let mut sampler_open = true;
 
     loop {
@@ -248,10 +258,21 @@ where
                     .iter()
                     .map(|hash| SeenCandidate { info_hash: *hash, priority: priority_for_hash(hash) })
                     .collect();
-                let added = index.enqueue_hashes(&candidates, &config.source, now)?;
+                let added = index.enqueue_hashes(&candidates, now)?;
                 report.discovered += added as u64;
                 debug!(added, total = candidates.len(), "crawler enqueued sampled hashes");
             }
+        }
+
+        // Bound the sampled queue so sampling does not grow SQLite without limit.
+        if last_trim.elapsed() >= Duration::from_secs(1) {
+            let queued = index.queued_count()?;
+            if queued > config.max_queue as u64 {
+                let trimmed = index.trim_queued_above(config.max_queue)?;
+                report.trimmed += trimmed;
+                debug!(trimmed, queued, max_queue = config.max_queue, "crawler trimmed sampled queue");
+            }
+            last_trim = Instant::now();
         }
 
         // Periodic retention and sampled seeder re-checks.
@@ -305,6 +326,9 @@ where
                     if changed.is_err() || *shutdown.borrow() { break; }
                     continue;
                 }
+                // Keep sampling, trimming, watchdog evaluation and queue claims alive
+                // while long metadata fetches are in flight.
+                _ = tokio::time::sleep(config.poll_interval) => continue,
                 joined = tasks.join_next() => joined,
             }
         };
@@ -548,5 +572,58 @@ mod tests {
         assert_eq!(report2.crawl.fetching, 0);
         assert_eq!(report2.crawl.retry, 1);
         assert!(report2.recovered >= 1);
+    }
+
+    #[tokio::test]
+    async fn crawler_trims_queue_to_bound_and_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(QntmIndex::open(dir.path()).unwrap());
+        let (tx, rx) = mpsc::channel(16);
+        let sampler = Arc::new(TestSampler { rx: Mutex::new(Some(rx)) });
+        let fetcher = Arc::new(TestFetcher { mode: TestMode::Slow });
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let mut config = test_config();
+        config.max_in_flight = 1;
+        config.max_queue = 2;
+        let handle = tokio::spawn(run(sampler, fetcher, Arc::clone(&index), config, shutdown_rx));
+        for byte in 1..=6u8 {
+            tx.send(hash(byte)).await.unwrap();
+        }
+        wait_until(|| index.crawl_stats().unwrap().fetching == 1).await;
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        shutdown_tx.send(true).unwrap();
+        let report = handle.await.unwrap().unwrap();
+        assert_eq!(report.trimmed, 3, "5 queued minus cap 2 trimmed");
+        assert_eq!(report.crawl.queued, 2);
+        assert!(report.crawl.seen <= 4);
+    }
+
+    #[tokio::test]
+    async fn crawler_watchdog_pauses_and_recovers_on_short_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(QntmIndex::open(dir.path()).unwrap());
+        let (tx, rx) = mpsc::channel(8);
+        let sampler = Arc::new(TestSampler { rx: Mutex::new(Some(rx)) });
+        let fetcher = Arc::new(TestFetcher { mode: TestMode::AlwaysFail });
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let mut config = test_config();
+        config.max_attempts = 1;
+        config.max_in_flight = 2;
+        config.watchdog_window = Duration::from_millis(20);
+        config.watchdog = qntm_dht::politeness::WatchdogPolicy {
+            min_attempts: 1,
+            max_error_rate: 0.30,
+            pause_error_rate: 0.50,
+            max_bytes_per_sec: f64::INFINITY,
+        };
+        let handle = tokio::spawn(run(sampler, fetcher, Arc::clone(&index), config, shutdown_rx));
+        tx.send(hash(1)).await.unwrap();
+        tx.send(hash(2)).await.unwrap();
+        wait_until(|| index.crawl_stats().unwrap().failed == 2).await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        shutdown_tx.send(true).unwrap();
+        let report = handle.await.unwrap().unwrap();
+        assert!(report.throttles >= 1, "watchdog must observe the failure window");
+        assert_eq!(report.crawl.failed, 2);
     }
 }
