@@ -75,7 +75,7 @@ Verification / rollback checks:
 
 - Phase 1 status: the crawler loop, seen-set priority queue, retention decay (active → cold →
   forgotten) and CLI `crawl` command exist and are offline-tested. A private gentle-budget soak
-  is running on `ultra` since `2026-12-16T22:19:41Z` with loopback-only `/stats`; a retention
+  is running on `ultra` since `2026-12-16T23:25:57Z` (after a discarded first-hour fix round) with loopback-only `/stats`; a retention
   cycle was exercised on a copy of real data. The 24 h soak is not complete, `optimus` is not yet
   reachable by SSH key, and the crawler is not enabled on any public instance. The in-progress
   record is [docs/soak-2026-12-16.md](../soak-2026-12-16.md); final soak/retention results must be
