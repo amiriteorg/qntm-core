@@ -1,0 +1,11 @@
+qntm-core
+Copyright (c) 2026 wckdboy. MIT licensed.
+
+Portions of crates/qntm-dht are adapted from omnid (https://github.com/amiriteorg/omnid),
+commit 189bc9bb2c1389b01ac41d135d83eebeefecbf4a, also MIT licensed:
+
+  Copyright (c) 2026 wckdboy
+
+The adaptation removes the omnid-core dependency, renames the client identity to qntm,
+adds the Sampler/MetadataFetcher traits and the politeness budget/watchdog policy
+(ADR-0001, ADR-0002).

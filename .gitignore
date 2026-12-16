@@ -1,0 +1,7 @@
+/target
+/data
+.agents/evidence/
+.worktrees/
+*.sqlite
+*.sqlite-*
+.qntm-spike/

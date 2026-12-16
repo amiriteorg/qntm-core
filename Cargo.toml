@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+license = "MIT"
+repository = "https://github.com/amiriteorg/qntm-core"
+
+[workspace.dependencies]
+qntm-dht = { path = "crates/qntm-dht" }
+qntm-parse = { path = "crates/qntm-parse" }
+qntm-match = { path = "crates/qntm-match" }
+qntm-index = { path = "crates/qntm-index" }
+qntm-api = { path = "crates/qntm-api" }
+qntm-cli = { path = "crates/qntm-cli" }
+
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+rand = "0.10"
+regex = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+tantivy = "0.27"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

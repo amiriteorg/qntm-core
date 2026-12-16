@@ -1,0 +1,69 @@
+{
+  "schema": "eng-config/v1",
+  "project": "qntm-core",
+  "commands": {
+    "fast": [
+      {
+        "name": "fmt",
+        "run": "cargo fmt --all -- --check",
+        "timeout": 300
+      },
+      {
+        "name": "clippy",
+        "run": "cargo clippy --workspace --all-targets -- -D warnings",
+        "timeout": 1800
+      },
+      {
+        "name": "test",
+        "run": "cargo test --workspace --quiet",
+        "timeout": 1800
+      }
+    ],
+    "full": [
+      {
+        "name": "fmt",
+        "run": "cargo fmt --all -- --check",
+        "timeout": 300
+      },
+      {
+        "name": "clippy",
+        "run": "cargo clippy --workspace --all-targets -- -D warnings",
+        "timeout": 1800
+      },
+      {
+        "name": "test-all",
+        "run": "cargo test --workspace --all-targets --quiet",
+        "timeout": 1800
+      },
+      {
+        "name": "doc",
+        "run": "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked",
+        "timeout": 1800
+      }
+    ]
+  },
+  "security": {
+    "required": [
+      "gitleaks",
+      "semgrep"
+    ],
+    "optional": [
+      "osv-scanner",
+      "actionlint"
+    ],
+    "gitleaks_config": ".agents/config/gitleaks.toml",
+    "semgrep_config": ".agents/config/semgrep.yml",
+    "gitleaks_history": false,
+    "timeout": 600
+  },
+  "budgets": {
+    "fast_seconds": 1800,
+    "full_seconds": 3600
+  },
+  "parallel": {
+    "max_worktrees": 4
+  },
+  "impact": {
+    "base": "origin/main"
+  }
+}
