@@ -7,8 +7,8 @@ separate multi-network mission. See `README.md` for users and `.agents/README.md
 
 ## Repository map
 
-- `crates/qntm-dht` — adapted read-only BEP 5/BEP 51/BEP 9 client (from omnid, MIT, attribution in
-  `NOTICE`), `Sampler` and `MetadataFetcher` seams, `politeness` budget + watchdog policy.
+- `crates/qntm-dht` — wrapper over `omnid-dht`/`omnid-core` (pinned git rev; no vendored or
+  forked source), `Sampler` and `MetadataFetcher` seams, `politeness` budget + watchdog policy.
 - `crates/qntm-parse` — raw release/file-name parser (`ParsedRelease`, `ReleaseKind`).
 - `crates/qntm-match` — `Catalog` trait, deterministic candidate matcher with evidence/confidence.
 - `crates/qntm-index` — Tantivy release/file search + SQLite relations and seen-set, forward-only
@@ -16,7 +16,9 @@ separate multi-network mission. See `README.md` for users and `.agents/README.md
 - `crates/qntm-api` — axum HTTP API v0 and Stremio/Torznab endpoints; `StreamResolver` seam (Phase
   0 stub labelled `x-qntm-stage: phase0-stub`).
 - `crates/qntm-cli` — `qntm` operator CLI (`resolve`, `search`, `stats`, `harvest`, `serve`).
-- `docs/decisions/` — ADRs (0001 convergence/layout, 0002 politeness).
+- `docs/decisions/` — ADRs (0001 convergence/layout, 0002 politeness, 0003 rollout).
+- `docs/mcp-tools.json` — MCP v0 tool contract (search, best_release, resolve_streams, play);
+  `docs/openapi.json` references it via `x-mcp-tools`.
 - `docs/audit.md` — current quantum-stremio data flow; `docs/openapi.json` — API v0 schema;
   `docs/GAPS.md` — honest unimplemented/verified-later list.
 
@@ -48,7 +50,9 @@ unrun check is reported as unverified, never as pass.
   enforced in `Dht::start` and the pacer; default is gentle (20 packets/s, 8 concurrent BEP 9
   fetches). Any new crawler must share bounded concurrency, timeouts, backoff and the watchdog
   policy. Violating politeness is a data-loss-severity bug.
-- **No `unsafe`** unless an ADR justifies it (currently none).
+- **No `unsafe`** in qntm-core code unless an ADR justifies it (currently none).
+- **Use omnid crates, never fork:** shared DHT/gateway/crawl code lives in `amiriteorg/omnid`;
+  qntm-core pins git revisions and sends changes upstream by PR (ADR-0001).
 - **Hostile input:** every parser (bencode, KRPC, peer wire, release names) must have bounds and
   tests; no panics on untrusted input. DHT peers only connect to public IPv4 addresses learned
   from the network; metadata is capped and SHA-1 verified against the requested info hash.

@@ -1,0 +1,100 @@
+{
+  "schema": "qntm-mcp-tools/v0",
+  "server": {
+    "name": "qntm",
+    "version": "0.1.0",
+    "transport": "stdio (planned; Phase 3)",
+    "description": "Read-only search and release resolution tools over the qntm-core own index. Phase 0 commits the tool contract; the MCP server implementation is tracked in docs/GAPS.md."
+  },
+  "tools": [
+    {
+      "name": "search",
+      "phase": 3,
+      "status": "contract-only",
+      "description": "Full-text and file-name search across the qntm own index with release/file filters and facets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "Release name, title or filename fragment." },
+          "kind": { "type": "string", "enum": ["movie", "series", "anime", "music", "book", "software", "other"] },
+          "resolution": { "type": "string" },
+          "group": { "type": "string" },
+          "min_seeders": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+          "offset": { "type": "integer", "minimum": 0, "default": 0 }
+        },
+        "required": ["query"]
+      },
+      "outputSchema": { "$ref": "#/components/schemas/SearchResponse" }
+    },
+    {
+      "name": "best_release",
+      "phase": 3,
+      "status": "contract-only",
+      "description": "Return the best-ranked release for a title/episode according to the deterministic pipeline (match confidence, quality, cache status when provided by the frontend, seeders, junk rules).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "year": { "type": "integer", "minimum": 1888 },
+          "kind": { "type": "string", "enum": ["movie", "series", "anime"] },
+          "season": { "type": "integer", "minimum": 0 },
+          "episode": { "type": "integer", "minimum": 0 },
+          "resolution": { "type": "string" }
+        },
+        "required": ["title"]
+      },
+      "outputSchema": { "$ref": "#/components/schemas/SearchHit" }
+    },
+    {
+      "name": "resolve_streams",
+      "phase": 3,
+      "status": "contract-only",
+      "description": "Resolve playable stream descriptors for a release or external media id. Debrid keys stay in the user's sealed addon link; qntm-core never stores them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["movie", "series"], "default": "movie" },
+          "id": { "type": "string", "description": "TMDB/IMDb id, qntm:<info_hash>, or external id." },
+          "config": { "type": "string", "description": "Optional sealed addon config segment (bearer credential, never logged)." }
+        },
+        "required": ["id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "streams": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["streams"]
+      }
+    },
+    {
+      "name": "play",
+      "phase": 3,
+      "status": "contract-only",
+      "description": "Start or hand off playback on the user's local qntm play server (direct play with transcode fallback, DLNA/web targets) without accounts; keys remain in the sealed link.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_url": { "type": "string", "description": "Sealed qntm /p/<token> or local qntm play URL." },
+          "target": { "type": "string", "enum": ["web", "dlna", "native"], "default": "web" }
+        },
+        "required": ["stream_url"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": { "type": "string" },
+          "play_url": { "type": "string" }
+        },
+        "required": ["session_id", "play_url"]
+      }
+    }
+  ],
+  "components": {
+    "schemas": {
+      "SearchResponse": { "$ref": "openapi.json#/components/schemas/SearchResponse" },
+      "SearchHit": { "$ref": "openapi.json#/components/schemas/SearchResponse/properties/hits/items" }
+    }
+  }
+}

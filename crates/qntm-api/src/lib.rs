@@ -560,5 +560,24 @@ mod tests {
         for path in ["/search", "/streams/{mediaType}/{id}", "/torznab", "/stats", "/manifest.json"] {
             assert!(paths.contains_key(path), "missing OpenAPI path {path}");
         }
+        let tools: &Vec<Value> = schema["x-mcp-tools"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().filter_map(Value::as_str).collect();
+        assert_eq!(names, ["search", "best_release", "resolve_streams", "play"]);
+    }
+
+    #[test]
+    fn mcp_tool_contract_is_committed_for_phase_three() {
+        let doc: Value = serde_json::from_str(include_str!("../../../docs/mcp-tools.json")).unwrap();
+        assert_eq!(doc["schema"], "qntm-mcp-tools/v0");
+        let tools = doc["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
+        assert_eq!(names, ["search", "best_release", "resolve_streams", "play"]);
+        for tool in tools {
+            assert_eq!(tool["phase"], 3);
+            assert_eq!(tool["status"], "contract-only");
+            assert!(tool["description"].as_str().is_some_and(|text| text.len() > 20));
+            assert!(tool["inputSchema"].is_object());
+            assert!(tool["outputSchema"].is_object());
+        }
     }
 }

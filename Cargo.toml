@@ -21,6 +21,8 @@ qntm-cli = { path = "crates/qntm-cli" }
 anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+omnid-core = { git = "https://github.com/amiriteorg/omnid", rev = "189bc9bb2c1389b01ac41d135d83eebeefecbf4a" }
+omnid-dht = { git = "https://github.com/amiriteorg/omnid", rev = "189bc9bb2c1389b01ac41d135d83eebeefecbf4a" }
 proptest = { version = "1", default-features = false, features = ["std"] }
 rand = "0.10"
 regex = "1"

@@ -1,6 +1,6 @@
 [package]
 name = "qntm-dht"
-description = "Read-only BitTorrent DHT client: magnet metadata (BEP 9), info hash sampling (BEP 51) and the politeness budget"
+description = "Wrapper around omnid-dht: read-only BitTorrent DHT seams (BEP 51/BEP 9) and the politeness budget"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,16 +9,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-rand.workspace = true
+omnid-core.workspace = true
+omnid-dht.workspace = true
 serde.workspace = true
-sha1.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
-proptest.workspace = true
-tracing-subscriber.workspace = true
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

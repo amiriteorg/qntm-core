@@ -3,9 +3,13 @@
   "info": {
     "title": "QNTM Core API",
     "version": "0.1.0",
-    "description": "Phase 0 v0 HTTP surface for qntm-core. Stream resolution is an explicit stub in this phase; search, Torznab search/caps, stats and the Stremio search catalog are backed by the qntm-index."
+    "description": "Phase 0 v0 HTTP surface for qntm-core. Stream resolution is an explicit stub in this phase; search, Torznab search/caps, stats and the Stremio search catalog are backed by the qntm-index. MCP tool contract v0 is committed in docs/mcp-tools.json (tools: search, best_release, resolve_streams, play); the MCP server itself is Phase 3."
   },
-  "servers": [{ "url": "http://127.0.0.1:7010" }],
+  "servers": [
+    {
+      "url": "http://127.0.0.1:7010"
+    }
+  ],
   "paths": {
     "/health": {
       "get": {
@@ -18,10 +22,17 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "ok": { "type": "boolean" },
-                    "version": { "type": "string" }
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["ok", "version"]
+                  "required": [
+                    "ok",
+                    "version"
+                  ]
                 }
               }
             }
@@ -33,24 +44,87 @@
       "get": {
         "summary": "Full-text and file-name search over the own index",
         "parameters": [
-          { "name": "q", "in": "query", "schema": { "type": "string" }, "description": "Release or file-name query; empty matches everything." },
-          { "name": "kind", "in": "query", "schema": { "type": "string", "enum": ["movie", "series", "anime", "music", "book", "software", "other"] } },
-          { "name": "resolution", "in": "query", "schema": { "type": "string" } },
-          { "name": "group", "in": "query", "schema": { "type": "string" } },
-          { "name": "min_seeders", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
-          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 0 } }
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Release or file-name query; empty matches everything."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "series",
+                "anime",
+                "music",
+                "book",
+                "software",
+                "other"
+              ]
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_seeders",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "Search results",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SearchResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
               }
             }
           },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -58,30 +132,69 @@
       "get": {
         "summary": "Stream resolution seam (Phase 0 stub returns an empty stream list)",
         "parameters": [
-          { "name": "mediaType", "in": "path", "required": true, "schema": { "type": "string", "enum": ["movie", "series"] } },
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "TMDB/IMDb id or qntm:<infohash>." }
+          {
+            "name": "mediaType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "series"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "TMDB/IMDb id or qntm:<infohash>."
+          }
         ],
         "responses": {
           "200": {
             "description": "Stream list. The Phase 0 stub sets x-qntm-stage: phase0-stub and returns an empty array.",
             "headers": {
-              "x-qntm-stage": { "schema": { "type": "string", "enum": ["phase0-stub"] } }
+              "x-qntm-stage": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "phase0-stub"
+                  ]
+                }
+              }
             },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "streams": { "type": "array", "items": { "$ref": "#/components/schemas/StreamEntry" } }
+                    "streams": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StreamEntry"
+                      }
+                    }
                   },
-                  "required": ["streams"]
+                  "required": [
+                    "streams"
+                  ]
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "501": { "$ref": "#/components/responses/Error" },
-          "502": { "$ref": "#/components/responses/Error" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -89,20 +202,64 @@
       "get": {
         "summary": "Torznab-out (caps and search mode; tvsearch/movie-search fall back to q search in Phase 0)",
         "parameters": [
-          { "name": "t", "in": "query", "schema": { "type": "string", "default": "search" }, "description": "caps | search | tvsearch | movie-search" },
-          { "name": "q", "in": "query", "schema": { "type": "string" } },
-          { "name": "cat", "in": "query", "schema": { "type": "string" }, "description": "2000 for movies, 5000 for TV" },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
-          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } }
+          {
+            "name": "t",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "search"
+            },
+            "description": "caps | search | tvsearch | movie-search"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "2000 for movies, 5000 for TV"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "Torznab XML capabilities or RSS search results",
             "content": {
-              "application/xml": { "schema": { "type": "string" } }
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -117,26 +274,61 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "version": { "type": "string" },
+                    "version": {
+                      "type": "string"
+                    },
                     "index": {
                       "type": "object",
                       "properties": {
-                        "schema_version": { "type": "integer" },
-                        "torrents": { "type": "integer" },
-                        "files": { "type": "integer" },
-                        "total_bytes": { "type": "integer" },
-                        "seen_hashes": { "type": "integer" },
-                        "tantivy_docs": { "type": "integer" },
-                        "last_updated": { "type": ["integer", "null"] }
+                        "schema_version": {
+                          "type": "integer"
+                        },
+                        "torrents": {
+                          "type": "integer"
+                        },
+                        "files": {
+                          "type": "integer"
+                        },
+                        "total_bytes": {
+                          "type": "integer"
+                        },
+                        "seen_hashes": {
+                          "type": "integer"
+                        },
+                        "tantivy_docs": {
+                          "type": "integer"
+                        },
+                        "last_updated": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
                       }
                     },
-                    "dht": { "type": ["object", "null"] },
+                    "dht": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "politeness": {
                       "type": "object",
                       "properties": {
-                        "setting": { "type": "string", "enum": ["gentle", "normal", "aggressive"] },
-                        "max_packets_per_sec": { "type": "integer" },
-                        "max_concurrent_metadata": { "type": "integer" }
+                        "setting": {
+                          "type": "string",
+                          "enum": [
+                            "gentle",
+                            "normal",
+                            "aggressive"
+                          ]
+                        },
+                        "max_packets_per_sec": {
+                          "type": "integer"
+                        },
+                        "max_concurrent_metadata": {
+                          "type": "integer"
+                        }
                       }
                     }
                   }
@@ -144,7 +336,9 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/Error" }
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -154,7 +348,13 @@
         "responses": {
           "200": {
             "description": "Stremio manifest",
-            "content": { "application/json": { "schema": { "type": "object" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       }
@@ -163,10 +363,41 @@
       "get": {
         "summary": "Stremio catalog endpoint; qntm-search maps to own-index search",
         "parameters": [
-          { "name": "mediaType", "in": "path", "required": true, "schema": { "type": "string", "enum": ["movie", "series"] } },
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "search", "in": "query", "schema": { "type": "string" } },
-          { "name": "skip", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
+          {
+            "name": "mediaType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "series"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -175,13 +406,24 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "metas": { "type": "array", "items": { "type": "object" } } },
-                  "required": ["metas"]
+                  "properties": {
+                    "metas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "metas"
+                  ]
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     },
@@ -189,8 +431,26 @@
       "get": {
         "summary": "Stremio stream endpoint (same Phase 0 stub as /streams)",
         "parameters": [
-          { "name": "mediaType", "in": "path", "required": true, "schema": { "type": "string", "enum": ["movie", "series"] } },
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+          {
+            "name": "mediaType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "series"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -199,13 +459,24 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "streams": { "type": "array", "items": { "$ref": "#/components/schemas/StreamEntry" } } },
-                  "required": ["streams"]
+                  "properties": {
+                    "streams": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StreamEntry"
+                      }
+                    }
+                  },
+                  "required": [
+                    "streams"
+                  ]
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
         }
       }
     }
@@ -215,53 +486,148 @@
       "SearchResponse": {
         "type": "object",
         "properties": {
-          "query": { "type": "string" },
-          "total": { "type": "integer" },
-          "took_ms": { "type": "number" },
+          "query": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "took_ms": {
+            "type": "number"
+          },
           "hits": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "info_hash": { "type": "string" },
-                "title": { "type": "string" },
+                "info_hash": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
                 "files": {
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "properties": { "path": { "type": "string" }, "size": { "type": "integer" } }
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "size": {
+                        "type": "integer"
+                      }
+                    }
                   }
                 },
-                "total_size": { "type": "integer" },
-                "resolution": { "type": ["string", "null"] },
-                "source": { "type": ["string", "null"] },
-                "codec": { "type": ["string", "null"] },
-                "hdr": { "type": ["string", "null"] },
-                "audio": { "type": ["string", "null"] },
-                "group": { "type": ["string", "null"] },
-                "languages": { "type": "array", "items": { "type": "string" } },
-                "kind": { "type": "string" },
-                "year": { "type": ["integer", "null"] },
-                "season": { "type": ["integer", "null"] },
-                "episode": { "type": ["integer", "null"] },
-                "seeders": { "type": ["integer", "null"] },
-                "first_seen": { "type": "integer" },
-                "last_seen": { "type": "integer" },
-                "score": { "type": "number" }
+                "total_size": {
+                  "type": "integer"
+                },
+                "resolution": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "codec": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "hdr": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "audio": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "languages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "season": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "episode": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "seeders": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "first_seen": {
+                  "type": "integer"
+                },
+                "last_seen": {
+                  "type": "integer"
+                },
+                "score": {
+                  "type": "number"
+                }
               }
             }
           }
         },
-        "required": ["query", "total", "hits"]
+        "required": [
+          "query",
+          "total",
+          "hits"
+        ]
       },
       "StreamEntry": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "title": { "type": "string" },
-          "url": { "type": "string" }
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
         },
-        "required": ["name", "title"]
+        "required": [
+          "name",
+          "title"
+        ]
       }
     },
     "responses": {
@@ -271,12 +637,28 @@
           "application/json": {
             "schema": {
               "type": "object",
-              "properties": { "error": { "type": "string" } },
-              "required": ["error"]
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ]
             }
           }
         }
       }
     }
+  },
+  "x-mcp-tools": {
+    "schema": "qntm-mcp-tools/v0",
+    "document": "docs/mcp-tools.json",
+    "tools": [
+      "search",
+      "best_release",
+      "resolve_streams",
+      "play"
+    ]
   }
 }

@@ -31,16 +31,16 @@ Decision:
 
 2. **Reuse vs reimplement for omnid modules:**
 
-   - `omnid-dht`: **adapt/vendor the MIT-licensed source** into `qntm-dht` (omnid commit
-     `189bc9bb2c1389b01ac41d135d83eebeefecbf4a`, attribution in `NOTICE`). Changes: drop the
-     `omnid-core` dependency (local `FileMeta`), client identity `qntm`/`-QM0100-`, add the
-     `Sampler`/`MetadataFetcher` traits, add `PolitenessBudget` + watchdog policy
-     (ADR-0002) with default gentle settings and enforced ceilings. It is not a fork of omnid:
-     omnid remains its own project; if upstream security fixes land they are ported deliberately.
-   - `omnid` HTTP gateway/address parser/fetchers: not copied in Phase 0. Future HTTP
-     acquisition (tracker RSS, Torznab, IA/IPFS) will reuse the address-parser/gateway concepts
-     through narrow fetcher seams or a pinned git dependency when that phase starts; recorded in
-     `docs/GAPS.md`.
+   - `omnid-dht` and `omnid-core`: **use omnid's crates via a pinned git dependency**
+     (`https://github.com/amiriteorg/omnid`, rev `189bc9bb2c1389b01ac41d135d83eebeefecbf4a`;
+     MIT, notice in `NOTICE`). No omnid source is vendored or forked. `qntm-dht` is the adapter
+     crate: it re-exports the upstream types, enforces the ADR-0002 budget before calling
+     `omnid_dht::Dht::start`, and adds the `Sampler`/`MetadataFetcher` traits,
+     `PolitenessBudget` + watchdog policy. Shared changes go to omnid by pull request, then the
+     pinned revision is bumped in qntm-core.
+   - `omnid` HTTP gateway/address parser/fetchers: not wired in Phase 0. Future HTTP
+     acquisition (tracker RSS, Torznab, IA/IPFS) will use the upstream crates or narrow fetcher
+     seams when that phase starts; recorded in `docs/GAPS.md`.
    - `omnid-index`: reference only. `qntm-index` is release-centric (title/file names, parsed
      resolution/source/codec/languages, info hash, sizes, seeders, seen-set) and reimplemented
      with Tantivy 0.27 + bundled SQLite.
@@ -64,8 +64,9 @@ Decision:
    index.
 
 5. **Politeness and metadata-only rules** are recorded separately in ADR-0002. The workspace
-   forbids `unsafe` (the copied omnid DHT has none; the unsafe allocator memory test was not
-   copied) and stores metadata only (info hash, names, file list, sizes, sources, seeders).
+   forbids `unsafe` in qntm-core code and stores metadata only (info hash, names, file list,
+   sizes, sources, seeders). Third-party dependency code (including omnid's crates) is governed
+   by its upstream MSRV/lints and license.
 
 6. **Adrs and audits** live in `docs/decisions/`, the current TS data flow in
    [docs/audit.md](../audit.md), gaps in [docs/GAPS.md](../GAPS.md). The Invincible `.agents` kit
@@ -73,10 +74,10 @@ Decision:
 
 Alternatives and tradeoffs:
 
-- **Use `omnid-dht` as a git dependency:** less vendored code to maintain, but couples every
-  qntm-core build to the omnid repo and its `omnid-core` dependency, and leaves the
-  `qntm-dht` crate as a thin wrapper. Kept as a future option if upstream divergence becomes
-  costly; rejected for the Phase 0 seam tree.
+- **Vendor/adapt omnid-dht source into qntm-dht:** considered in the first scaffold, rejected by
+  plan rev 2 because shared code moves between repos by PR, never by fork; vendoring splits
+  security fixes and obscures ownership. The wrapper crate keeps qntm-specific seams/politeness
+  while all BEP 5/9/51 code stays upstream in `omnid-dht`.
 - **Fork omnid:** rejected; the brief explicitly keeps omnid's mission separate and the shared
   surface is small.
 - **Implement qntm-core inside quantum-stremio as TS:** rejected — Rust is required for a lean
@@ -87,9 +88,9 @@ Alternatives and tradeoffs:
 
 Consequences and risks:
 
-- Vendored DHT code must be kept in sync with upstream security fixes; `NOTICE` pins the source
-  commit and the adaptation is limited to names, types and seams. MIT license compatibility is
-  preserved.
+- qntm-core builds fetch the pinned omnid git revision; updating DHT code means merging a PR in
+  omnid and bumping the rev in `Cargo.toml`/`Cargo.lock`. Network access to GitHub is required
+  for a fresh build (Cargo caches it after first fetch); license compatibility is MIT.
 - qntm-core and quantum-stremio share an API contract while both evolve; v0 is frozen in
   `docs/openapi.json`, breaking changes require an ADR/version bump and a frontend fixture check.
 - The Phase 0 stream endpoint returns empty streams until Phase 3; the response header and
@@ -101,9 +102,9 @@ Verification / rollback:
 
 - Phase 0 evidence: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace` (including the offline BEP 9 → parser → index → search
-  spike), `cargo doc --workspace --no-deps`, and the live Sintel DHT spike documented in
-  `docs/GAPS.md` (recorded run: metadata resolved, 11 files, 129,302,391 bytes, indexed and
-  searchable).
+  spike and wrapper politeness/seam tests), `cargo doc --workspace --no-deps`, and the live
+  Sintel DHT spike documented in `docs/GAPS.md` (recorded run: metadata resolved, 11 files,
+  129,302,391 bytes, indexed and searchable).
 - Rollback: qntm-core is additive; quantum-stremio continues to run unchanged. A crate or the
   repo can be removed without touching production data.
 

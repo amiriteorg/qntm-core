@@ -9,9 +9,9 @@ Context and constraints:
   a config free-for-all; the public `qntm.sh` instance runs `gentle`; a watchdog drops rates when
   error rates or bandwidth exceed ceilings; violating politeness is a bug of the same severity as
   data loss.
-- `qntm-dht` is adapted from omnid's read-only BEP 43 client (ADR-0001). Omnid's defaults were 50
-  queries/s and 8 metadata peers; qntm-core needs the published table and a tested enforcement
-  seam before any crawl loop exists.
+- `qntm-dht` wraps omnid's read-only BEP 43 client via pinned git dependency (ADR-0001). Omnid's
+  defaults were 50 queries/s and 8 metadata peers; qntm-core needs the published table and a
+  tested enforcement seam before any crawl loop exists.
 - Every capability claim must be backed by a test or benchmark (§ 2.5); unimplemented parts belong
   in `docs/GAPS.md`.
 
@@ -86,8 +86,7 @@ Verification / rollback:
 - Tests: presets match the table, ceilings reject 0/>200 and 0/>64, watchdog classification for
   calm/error/pause/bandwidth/small-sample windows, `DhtConfig::default()` is gentle (20/8),
   `Dht::start` rejects over-ceiling configs, and `Dht` implements `Sampler` + `MetadataFetcher`.
-- The copied omnid DHT suite (76 tests) still passes under gentle defaults, including loopback
-  peer-concurrency and rate-limit tests.
+- The upstream omnid-dht crate carries its own unit/loopback tests under `cargo test --manifest-path ...`; qntm-core tests cover the wrapper default (gentle 20/8), ceiling rejection and trait implementation, and the live Sintel spike runs at gentle.
 - Rollback: revert the crate-level policy to omnid's previous defaults or disable the crawler;
   no persisted data depends on the budget. Live spike command is documented in `docs/GAPS.md`.
 
