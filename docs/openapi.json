@@ -303,6 +303,9 @@
                             "integer",
                             "null"
                           ]
+                        },
+                        "cold": {
+                          "type": "integer"
                         }
                       }
                     },
@@ -327,6 +330,32 @@
                           "type": "integer"
                         },
                         "max_concurrent_metadata": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "crawl": {
+                      "type": "object",
+                      "properties": {
+                        "seen": {
+                          "type": "integer"
+                        },
+                        "queued": {
+                          "type": "integer"
+                        },
+                        "fetching": {
+                          "type": "integer"
+                        },
+                        "retry": {
+                          "type": "integer"
+                        },
+                        "indexed": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "attempts": {
                           "type": "integer"
                         }
                       }

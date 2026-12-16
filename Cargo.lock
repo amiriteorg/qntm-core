@@ -1240,6 +1240,7 @@ dependencies = [
  "anyhow",
  "clap",
  "qntm-api",
+ "qntm-crawl",
  "qntm-dht",
  "qntm-index",
  "qntm-parse",
@@ -1247,6 +1248,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "qntm-crawl"
+version = "0.1.0"
+dependencies = [
+ "qntm-dht",
+ "qntm-index",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

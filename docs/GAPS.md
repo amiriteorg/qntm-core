@@ -1,72 +1,90 @@
 # GAPS — honest status of qntm-core
 
-Updated 2026-12-16 (Phase 0 scaffold + spike, reconciled with QNTM plan rev 2). Anything not listed as done here is not claimed in
+Updated 2026-12-16 (Phase 1 crawler loop/index schema v2/retention/2k corpus; offline only — no soak yet). Anything not listed as done here is not claimed in
 the README.
 
-## Done and verified in this change
+## Done and verified (Phase 0 + Phase 1 offline)
 
 - ADR-0001 (convergence, repo layout, omnid reuse via pinned git crates), ADR-0002 (politeness
   budget + watchdog policy) and ADR-0003 (private soak/retention rollout gates) in
   `docs/decisions/`.
 - Phase 0 audit of the quantum-stremio data flow in `docs/audit.md`.
-- API v0 schema in `docs/openapi.json` (including `x-mcp-tools` reference) and MCP v0 tool
-  contract in `docs/mcp-tools.json` (`search`, `best_release`, `resolve_streams`, `play`); axum
-  router in `crates/qntm-api`.
+- API v0 schema in `docs/openapi.json` (including `x-mcp-tools` reference and `/stats` crawl/index
+  counters) and MCP v0 tool contract in `docs/mcp-tools.json` (`search`, `best_release`,
+  `resolve_streams`, `play`); axum router in `crates/qntm-api`.
 - `qntm-dht`: wrapper around omnid's `omnid-dht`/`omnid-core` crates (pinned git revision
   `189bc9bb2c1389b01ac41d135d83eebeefecbf4a`, MIT, notice in `NOTICE`; no vendored/forked
   source), with `Sampler`/`MetadataFetcher` traits, gentle default budget (20 packets/s, 8
   concurrent fetches), hard ceilings enforced before startup, and pure watchdog policy.
-  Wrapper politeness/seam tests pass; BEP 5/9/51 implementation and its unit suite live upstream
-  in omnid.
-- `qntm-index`: Tantivy release/file-name search + SQLite relations, routes, seen-set foundations
-  and forward-only schema version check; tested persistence, upsert replacement, filters and
-  invalid-hash handling.
-- `qntm-api`: `/search`, `/stats`, `/torznab?t=caps|search`, `/manifest.json`, Stremio catalog and
-  stream routes (with `/{cfg}/...` variants), plus `/health`; tests use the real index via tower
-  `oneshot`. Stream resolution is an explicit Phase 0 stub (`EmptyStreamResolver` + response
-  header `x-qntm-stage: phase0-stub`).
-- `qntm-parse`: first Rust parser (scene/P2P/anime/non-video classification, languages, HDR/audio/
-  codec/group/season/episode) with 25 hand-checked corpus cases + 6 unit tests.
+- `qntm-index` schema v2: Tantivy release/file-name search + SQLite relations, routes, restart-safe
+  seen-set with priority/aging queue (`enqueue_hashes`, `claim_candidates`, `mark_retry`,
+  `mark_failed`, `recover_fetching`, `crawl_stats`), retention decay (`apply_retention`: active →
+  cold at `cold_after_days` when seeders < `min_seeders` → forgotten at `forget_after_days`,
+  removing Tantivy docs), stale-release re-check (`requeue_stale`), and forward-only v1→v2
+  migration. Offline tests cover queue ordering/aging/retry/backoff/exhaustion/recovery,
+  cold/forget search removal and v1 migration. `qntm-cli stats` and API `/stats` expose crawl and
+  cold counters.
+- `qntm-crawl`: Phase 1 crawler loop — counting bloom pre-check (SQLite remains authoritative),
+  priority queue claims, bounded concurrent BEP 9 fetches with per-fetch timeout, exponential
+  retry with max attempts, watchdog policy evaluation (`Normal`/`Gentle`/`Pause`) capping metadata
+  concurrency, periodic retention + sampled seeder re-check, graceful shutdown that returns
+  in-flight claims to retry. Deterministic offline tests cover resolve/index/retry, exhausted
+  failure, shutdown recovery and throttle math. CLI `crawl --seconds N` and `retention` wrap it.
+- `qntm-api`: `/search`, `/stats` (index stats, crawl counters, DHT status, politeness budget),
+  `/torznab?t=caps|search`, `/manifest.json`, Stremio catalog and stream routes (with
+  `/{cfg}/...` variants), plus `/health`; tests use the real index via tower `oneshot`. Stream
+  resolution is an explicit Phase 0 stub (`EmptyStreamResolver` + response header
+  `x-qntm-stage: phase0-stub`).
+- `qntm-parse`: first Rust parser (scene/P2P/anime/non-video classification, languages,
+  HDR/audio/codec/group/season/episode) with 25 hand-checked corpus cases, 6 unit tests and a
+  committed 2,000-name generated grammar-template corpus (`tests/fixtures/corpus-v1.tsv`,
+  generator `generate_corpus.py`) checked field-for-field in `tests/corpus_v1.rs`.
 - `qntm-match`: `Catalog` trait + deterministic `best_match` with evidence/confidence and tests.
-- `qntm-cli`: `resolve`, `search`, `stats`, `harvest`, `serve`.
-- **Phase 0 checkpoint status (plan rev 2):** ADRs 0001–0003 committed; API v0 and MCP tool
-  contracts committed (awaiting independent/owner review); `/stats` skeleton returns live index
-  stats, DHT status and active politeness budget in `qntm-api`; no public stats deployment or
-  crawler enabled yet.
+- `qntm-cli`: `resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve`.
 - **BEP 9 → index spike (live, measured 2026-12-16 on this machine):**
   `cargo run -q -p qntm-cli -- --data-dir <tmp> resolve 08ada5a7a6183aae1e09d831df6748d566095a10 --timeout-secs 60`
   resolved Sintel (Blender Foundation, CC-BY) through the real Mainline DHT: 62 peers, 11 files,
   129,302,391 bytes; parsed as movie; indexed; follow-up search returned 1 hit (`08ada5a7…`).
-  The same integration test is committed as `#[ignore]` in `crates/qntm-cli/tests/spike.rs`
-  (`resolves_sintel_from_the_real_dht_into_the_index`) and was re-run successfully after the
-  switch to the pinned omnid crate wrapper (209 peers observed on that run; 366 on an earlier
-  run — peer counts vary with the live DHT); the deterministic offline variant of the same
-  pipeline is part of the default test suite. CLI `stats` on that spike index:
-  `torrents=1 files=11 total_bytes=129302391 seen=1 tantivy_docs=1 schema=v1`.
+  The same integration test is committed as `#[ignore]` in `crates/qntm-cli/tests/spike.rs` and
+  was re-run successfully after the switch to the pinned omnid wrapper (209 peers observed on
+  that run; 366 on an earlier run — peer counts vary with the live DHT); the deterministic
+  offline variant is part of the default test suite.
 
-## Not done (Phase 1+)
+## Not done (Phase 1+ / gaps)
 
-- **Phase 1 crawler loop:** sampler → seen-set (bloom + SQLite backing) → priority queue (hotness,
-  age, random aging) → peer discovery → BEP 9 fetch → parse → index; restart-safe queue; graceful
-  shutdown. The `seen` table, `record_seen`/`seen_contains`, `Sampler` and `MetadataFetcher`
-  seams are in place, but no continuous worker uses them yet.
-- **Watchdog wiring:** `WatchdogPolicy::assess` is pure and tested; no daemon applies it to a live
-  traffic window yet.
-- **Retention policy:** nightly seeder re-check, cold storage/drop thresholds (N/M) not designed or
-  implemented.
-- **Soak test and benchmarks:** no 24 h gentle soak, no `cargo bench` for sampler/fetcher/parse
-  throughput; no `qntm-cli stats` live throughput counters beyond the spike output.
+- **Live crawl soak:** the crawler loop is offline-tested only. No continuous run, no 24 h gentle
+  soak on `ultra`/`optimus`, no live `/stats` throughput evidence and no committed soak log; the
+  ADR-0003 rollout gates remain unmet and the crawler is not enabled on qntm.sh.
+- **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl`, but
+  metadata bytes received are not yet metered into the watchdog window (the `MetadataFetcher`
+  seam does not expose raw metadata byte counts), so the byte-rate branch of the policy is
+  unit-tested but not fed live data. Sampler packet rate is enforced by omnid's pacer; the
+  crawler does not count outbound sample traffic in `/stats` beyond DHT status.
+- **Priority signals:** queue priority uses a hash-derived baseline plus age; seeder hotness and
+  explicit requeue boosts are not yet inputs to priority (seeder re-check uses staleness order).
+- **Retention scheduling in production:** `retention` CLI and crawler maintenance cadence are
+  tested offline; no nightly job/cron or backup rotation is deployed, and no full retention cycle
+  has run on a real index. Cold releases are removed from Tantivy search but kept in SQLite until
+  forgotten.
+- **Parser corpus review:** the 2,000-name fixture is generated from reviewed grammar templates,
+  not scraped/curated real-world names from the open web; it broadens regression coverage but
+  does not replace a human-reviewed real release corpus (target still ≥ 2,000 reviewed names).
+- **Parser property tests** and a broader anime/foreign/archive/ebook/music edge-case corpus are
+  not added yet.
+- **Soak benchmarks:** no `cargo bench` for sampler/fetcher/parse throughput or index growth.
 - **Phase 2 matcher adapters:** TMDB and AniList `Catalog` implementations (HTTP, caching, rate
   limits) are not implemented; only the trait and local candidate matcher exist.
-- **Phase 2 parser corpus:** 25 cases committed, not the required ≥ 2,000; no property tests.
 - **Phase 2 ranking/dedupe:** group reputation, junk rules-as-data, dedupe/merge across routes and
-  cache-aware ranking are not yet ported; the index currently ranks by Tantivy score.
+  cache-aware ranking are not yet ported; the index ranks by Tantivy score. `min_seeders` total
+  count is a top-window count, not an exact total query.
 - **Phase 3 Torznab conformance:** Prowlarr container conformance test in CI is not wired;
   tvsearch/movie-search currently fall back to plain `q` search; no imdbid mapping yet.
 - **Phase 3 stream resolution:** `StreamResolver` is a stub returning empty streams; debrid cache
   checks/resolution remain in quantum-stremio until migration.
-- **Phase 3 Stremio migration:** quantum-stremio still searches its own sources; it does not yet
-  call qntm-core (not even against a CI stub); its `docs`/CI stub test is pending.
+- **Phase 3 Stremio migration:** quantum-stremio still runs its live fan-out; it now has an
+  optional supplementary own-index source (`QNTM_CORE_URL`, off by default, safe-mode filtered,
+  HTTP stub tests in `tests/own-index.test.ts`), but its search path is not migrated to
+  qntm-core and no `/streams` resolution is wired.
 - **Phase 3 MCP server:** the v0 tool list is committed in `docs/mcp-tools.json` and referenced
   from OpenAPI, but the stdio server implementation is not started.
 - **Phase 4 organizing layer:** Nostr-synced watchlist, library unification, notifications, legal
@@ -74,15 +92,16 @@ the README.
 - **Phase 5 verticals:** books/public domain, music, IPFS/Nostr content, live/radio — not started;
   only the DHT acquisition path exists.
 - **HTTP acquisition fetchers / omnid gateway reuse:** no Torznab/Newznab/tracker RSS/IPFS/IA
-  fetcher crate in qntm-core yet; omnid's gateway/address parser is not wired into qntm-core yet in Phase 0.
+  fetcher crate in qntm-core yet; omnid's gateway/address parser is not wired in yet.
 - **Android/desktop/Kodi frontends:** not started.
 
 ## Known risks / unverified
 
-- Live DHT tests in `qntm-dht/tests/live.rs` are ignored by default (need internet/UDP); only the
-  Sintel live run above was measured during this change.
+- Live DHT tests in `qntm-dht/tests/live.rs` and the live spike are ignored by default (need
+  internet/UDP); only the Sintel live run above was measured for the DHT path. The Phase 1 crawl
+  loop has not touched the live DHT yet.
 - `qntm-index` search `total` with `min_seeders` counts filtered hits in the top window rather than
   a full count query; exact total for that filter is not yet guaranteed.
 - No `unsafe` is present; dependency licenses are tracked through lockfile/Cargo metadata, but a
   third-party notices script has not been added yet.
-- CI workflow has not been executed on GitHub yet; local `eng verify` is the recorded evidence.
+- CI workflow ran green on the Phase 0 refactor commit `d765e5c`; Phase 1 local `eng verify` evidence is recorded in `.agents/evidence/` (CI reruns on push).

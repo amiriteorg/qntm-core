@@ -99,9 +99,9 @@ pub struct TrafficWindow {
     pub window_secs: f64,
 }
 
-/// Watchdog thresholds. Small pure policy so the daemon can enforce it every
-/// few seconds; the Phase 0 workspace has no long-running crawl loop yet, so
-/// wiring it into the daemon is tracked in `docs/GAPS.md`.
+/// Watchdog thresholds. Small pure policy evaluated by `qntm-crawl` on its
+/// rolling window to cap metadata concurrency; byte-rate accounting still
+/// awaits fetcher telemetry (`docs/GAPS.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WatchdogPolicy {
     pub min_attempts: u64,

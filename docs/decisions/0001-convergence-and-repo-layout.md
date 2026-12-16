@@ -17,7 +17,7 @@ Context and constraints:
 
 Decision:
 
-1. Create **`amiriteorg/qntm-core`** (MIT) as a Rust workspace (edition 2024, MSRV 1.92) with six
+1. Create **`amiriteorg/qntm-core`** (MIT) as a Rust workspace (edition 2024, MSRV 1.92) with seven
    crates and a strict downward dependency direction:
 
    | Crate | Responsibility | Depends on |
@@ -25,9 +25,10 @@ Decision:
    | `qntm-dht` | Read-only BEP 5 node, BEP 51 sampler, BEP 9 metadata fetcher, `Sampler`/`MetadataFetcher` seams, politeness budget | — |
    | `qntm-parse` | Release/file-name parser and release model | — |
    | `qntm-match` | `Catalog` trait, candidate matching, confidence and evidence | `qntm-parse` |
-   | `qntm-index` | Tantivy release/full-text index + SQLite relations/seen-set, forward-only migrations | `qntm-parse` |
+   | `qntm-index` | Tantivy release/full-text index + SQLite relations/seen-set queue and retention decay, forward-only migrations | `qntm-parse` |
+   | `qntm-crawl` | Phase 1 crawler loop: bloom pre-check + SQLite queue, bounded BEP 9 fetches, retry/backoff, watchdog throttle, shutdown recovery, retention/re-check cadence | `qntm-dht`, `qntm-index` |
    | `qntm-api` | HTTP API v0 (`/search`, `/streams/{type}/{id}`, `/torznab`, `/stats`, Stremio endpoints) | `qntm-dht`, `qntm-index` |
-   | `qntm-cli` | Operator CLI (`resolve`, `search`, `stats`, `harvest`, `serve`) | all |
+   | `qntm-cli` | Operator CLI (`resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve`) | all |
 
 2. **Reuse vs reimplement for omnid modules:**
 
@@ -52,9 +53,9 @@ Decision:
 3. **Core/frontend boundary:** qntm-core owns the own-index search, Torznab-out API, stats and
    (Phase 3) Stremio manifest/stream handlers and MCP. `quantum-stremio` keeps the configure/link
    UX, debrid cache checks/resolution and live Torznab/Newznab fan-out; its search path migrates
-   to qntm-core where an own-index result exists, falling back to live fan-out. `quantum-stremio`
-   is not modified in the Phase 0 scaffold except for the CI stub integration tracked in
-   `docs/GAPS.md`.
+   to qntm-core where an own-index result exists, falling back to live fan-out. In Phase 1,
+   `quantum-stremio` adds an optional supplementary source gated by `QNTM_CORE_URL` (off by
+   default, safe-mode filtered, timeouts degrade to no results) with an HTTP stub test.
 
 4. **HTTP API v0** is committed as [docs/openapi.json](../openapi.json): `GET /search`,
    `GET /streams/{mediaType}/{id}`, `GET /torznab`, `GET /stats`, `/health`, plus Stremio

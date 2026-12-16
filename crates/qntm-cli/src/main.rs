@@ -8,9 +8,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use qntm_api::ApiState;
+use qntm_crawl::{CrawlerConfig, apply_retention, torrent_input_from_meta};
 use qntm_dht::politeness::{PolitenessBudget, PolitenessSetting};
 use qntm_dht::{Dht, DhtConfig, MetadataFetcher, Sampler, format_info_hash, parse_info_hash};
-use qntm_index::{IndexFile, QntmIndex, SearchQuery, TorrentInput};
+use qntm_index::{QntmIndex, RetentionPolicy, SearchQuery};
 use qntm_parse::parse_release;
 use tracing_subscriber::EnvFilter;
 
@@ -90,6 +91,29 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
+    /// Run the Phase 1 crawler loop for a bounded duration (or until Ctrl-C).
+    Crawl {
+        /// Run for this many seconds, then shut down gracefully.
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        /// Override metadata fetch concurrency (still bounded by the ADR-0002 ceiling).
+        #[arg(long)]
+        max_in_flight: Option<usize>,
+        /// Print the JSON report instead of a short summary.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply retention decay now (active -> cold -> forgotten).
+    Retention {
+        #[arg(long, default_value_t = 1)]
+        min_seeders: u32,
+        #[arg(long, default_value_t = 30)]
+        cold_after_days: u32,
+        #[arg(long, default_value_t = 90)]
+        forget_after_days: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// Serve the qntm-core HTTP API v0.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7010")]
@@ -119,6 +143,10 @@ async fn main() -> Result<()> {
         }
         Command::Stats { json } => stats(&cli, *json),
         Command::Harvest { seconds, limit } => harvest(&cli, *seconds, *limit).await,
+        Command::Crawl { seconds, max_in_flight, json } => crawl(&cli, *seconds, *max_in_flight, *json).await,
+        Command::Retention { min_seeders, cold_after_days, forget_after_days, json } => {
+            retention(&cli, *min_seeders, *cold_after_days, *forget_after_days, *json)
+        }
         Command::Serve { listen } => serve(&cli, listen).await,
     }
 }
@@ -150,17 +178,7 @@ async fn resolve(cli: &Cli, info_hash: &str, timeout_secs: u64, source: &str, js
         .context("metadata fetch timed out")?
         .context("BEP 9 metadata fetch failed")?;
     let index = QntmIndex::open(&cli.data_dir).context("opening the index")?;
-    let input = TorrentInput {
-        info_hash: format_info_hash(&hash),
-        name: meta.name.clone(),
-        files: meta.files.iter().map(|file| IndexFile { path: file.path.clone(), size: file.size }).collect(),
-        total_size: meta.total_size,
-        piece_length: Some(meta.piece_length),
-        private: meta.private,
-        peers: Some(meta.peers),
-        source: source.to_string(),
-        seen_at: now_secs(),
-    };
+    let input = torrent_input_from_meta(&format_info_hash(&hash), &meta, source, now_secs());
     index.upsert_torrent(&input).context("upserting into the index")?;
     let record = index.get_torrent(&input.info_hash)?.context("record missing after upsert")?;
     let parsed = parse_release(&record.name);
@@ -225,9 +243,22 @@ fn stats(cli: &Cli, json_out: bool) -> Result<()> {
     if json_out {
         println!("{}", serde_json::to_string_pretty(&stats)?);
     } else {
+        let crawl = index.crawl_stats()?;
         println!(
-            "torrents={} files={} total_bytes={} seen={} tantivy_docs={} schema=v{}",
-            stats.torrents, stats.files, stats.total_bytes, stats.seen_hashes, stats.tantivy_docs, stats.schema_version
+            "torrents={} files={} total_bytes={} seen={} cold={} tantivy_docs={} schema=v{} crawl[queued={} fetching={} retry={} indexed={} failed={} attempts={}]",
+            stats.torrents,
+            stats.files,
+            stats.total_bytes,
+            stats.seen_hashes,
+            stats.cold,
+            stats.tantivy_docs,
+            stats.schema_version,
+            crawl.queued,
+            crawl.fetching,
+            crawl.retry,
+            crawl.indexed,
+            crawl.failed,
+            crawl.attempts
         );
     }
     Ok(())
@@ -257,6 +288,69 @@ async fn harvest(cli: &Cli, seconds: u64, limit: usize) -> Result<()> {
     println!("sampled {} distinct info hashes in {}s", seen.len(), seconds);
     for hash in seen.iter().take(limit) {
         println!("{}", format_info_hash(hash));
+    }
+    Ok(())
+}
+
+async fn crawl(cli: &Cli, seconds: u64, max_in_flight: Option<usize>, json_out: bool) -> Result<()> {
+    let cfg = dht_config(cli, 60)?;
+    let dht = Arc::new(Dht::start(cfg).await.context("starting the DHT client")?);
+    let index = Arc::new(QntmIndex::open(&cli.data_dir).context("opening the index")?);
+    let mut crawler = CrawlerConfig::for_budget(cli.politeness.budget());
+    if let Some(limit) = max_in_flight {
+        crawler.max_in_flight = limit;
+    }
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let mut handle = tokio::spawn(qntm_crawl::run(dht.clone(), dht, Arc::clone(&index), crawler, shutdown_rx));
+    let deadline = tokio::time::sleep(Duration::from_secs(seconds.max(1)));
+    tokio::select! {
+        _ = deadline => {}
+        _ = tokio::signal::ctrl_c() => {
+            if !json_out {
+                println!("stopping crawler…");
+            }
+        }
+        result = &mut handle => {
+            let report = result.context("crawler task panicked")??;
+            print_report(&report, json_out)?;
+            return Ok(());
+        }
+    }
+    let _ = shutdown_tx.send(true);
+    let report = handle.await.context("crawler task panicked")??;
+    print_report(&report, json_out)
+}
+
+fn print_report(report: &qntm_crawl::CrawlerReport, json_out: bool) -> Result<()> {
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else {
+        println!(
+            "crawl: discovered={} resolved={} failed={} retries={} throttles={} recovered={}",
+            report.discovered, report.resolved, report.failed, report.retries, report.throttles, report.recovered
+        );
+        println!(
+            "seen-set: seen={} queued={} fetching={} retry={} indexed={} failed={} attempts={}",
+            report.crawl.seen,
+            report.crawl.queued,
+            report.crawl.fetching,
+            report.crawl.retry,
+            report.crawl.indexed,
+            report.crawl.failed,
+            report.crawl.attempts
+        );
+    }
+    Ok(())
+}
+
+fn retention(cli: &Cli, min_seeders: u32, cold_after_days: u32, forget_after_days: u32, json_out: bool) -> Result<()> {
+    let index = QntmIndex::open(&cli.data_dir).context("opening the index")?;
+    let policy = RetentionPolicy { min_seeders, cold_after_days, forget_after_days };
+    let report = apply_retention(&index, policy, now_secs())?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "policy": policy, "report": report }))?);
+    } else {
+        println!("retention: marked_cold={} forgotten={}", report.marked_cold, report.forgotten);
     }
     Ok(())
 }

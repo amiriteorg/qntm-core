@@ -16,6 +16,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 qntm-api.workspace = true
+qntm-crawl.workspace = true
 qntm-dht.workspace = true
 qntm-index.workspace = true
 qntm-parse.workspace = true

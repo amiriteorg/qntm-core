@@ -18,7 +18,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use qntm_dht::DhtStatus;
 use qntm_dht::politeness::PolitenessBudget;
-use qntm_index::{IndexStats, QntmIndex, SearchHit, SearchQuery, SearchResults};
+use qntm_index::{CrawlStats, IndexStats, QntmIndex, SearchHit, SearchQuery, SearchResults};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::warn;
@@ -200,9 +200,17 @@ async fn stats(State(state): State<ApiState>) -> Response {
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, "stats failed");
         }
     };
+    let crawl = match state.index.crawl_stats() {
+        Ok(stats) => stats,
+        Err(error) => {
+            warn!(%error, "crawl stats failed");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "crawl stats failed");
+        }
+    };
     Json(StatsResponse {
         version: env!("CARGO_PKG_VERSION"),
         index,
+        crawl,
         dht: state.dht_status.clone(),
         politeness: state.politeness,
     })
@@ -213,6 +221,7 @@ async fn stats(State(state): State<ApiState>) -> Response {
 struct StatsResponse {
     version: &'static str,
     index: IndexStats,
+    crawl: CrawlStats,
     dht: Option<DhtStatus>,
     politeness: PolitenessBudget,
 }
@@ -477,6 +486,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
         assert_eq!(body["index"]["torrents"], 1);
+        assert_eq!(body["crawl"]["indexed"], 1);
         assert_eq!(body["politeness"]["max_packets_per_sec"], 20);
     }
 

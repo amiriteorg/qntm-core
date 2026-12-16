@@ -50,8 +50,10 @@ Decision:
    - error rate ≥ 0.50 or bandwidth above `max_bytes_per_sec` → `Pause`;
    - error rate ≥ 0.30 or bandwidth above 75% of the ceiling → `Gentle`;
    - otherwise `Normal`.
-   The daemon/crawler must call this on a rolling window before starting new outbound work; until
-   the Phase 1 crawl loop exists this is a unit-tested policy only (see `docs/GAPS.md`).
+   `qntm-crawl` evaluates this on a rolling window and caps metadata concurrency (`Normal`,
+   `Gentle`, `Pause`). Attempts/error-rate throttling is wired offline-tested; metadata byte-rate
+   accounting is still a gap (the fetcher seam does not yet emit raw metadata byte counts — see
+   `docs/GAPS.md`).
 
 4. **Other acquisition sources:** any future HTTP crawler in qntm-core (tracker RSS, Torznab,
    IA/IPFS) follows the same posture: explicit timeout, bounded concurrency, robots.txt courtesy,

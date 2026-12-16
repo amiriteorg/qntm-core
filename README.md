@@ -4,7 +4,7 @@ The Rust core for QNTM — one engine that finds content across torrents, Usenet
 public-domain archives and IPFS/Nostr networks, understands it, and organizes it privately,
 without accounts.
 
-**Current status: Phase 0 scaffold + live BEP 9 spike.** This repository is the new
+**Current status: Phase 0 complete; Phase 1 crawler loop, seen-set queue, retention decay and 2,000-name generated parser corpus in place (no live soak yet).** This repository is the new
 `amiriteorg/qntm-core` workspace agreed in [ADR-0001](docs/decisions/0001-convergence-and-repo-layout.md).
 It is additive: `amiriteorg/quantum-stremio` keeps serving qntm.sh unchanged while the core is
 built out. QNTM is intended for all content categories — film/TV, anime, 18+ video (strictly
@@ -17,11 +17,12 @@ honestly in [docs/GAPS.md](docs/GAPS.md).
 | Piece | State | Evidence |
 | --- | --- | --- |
 | `qntm-dht` | Wrapper over `omnid-dht`/`omnid-core` (pinned git rev, no vendoring): `Sampler` + `MetadataFetcher` traits, ADR-0002 politeness budget + watchdog policy, startup ceiling checks | wrapper politeness/seam tests; live Sintel spike below; BEP 5/9/51 implementation and tests stay upstream in omnid |
-| `qntm-parse` | Initial scene/P2P/anime/non-video release parser | 25-case hand-checked corpus + unit tests |
+| `qntm-parse` | Initial scene/P2P/anime/non-video release parser | 25 hand-checked seed cases + 2,000-name generated template corpus (`fixtures/corpus-v1.tsv`) + unit tests; human-reviewed real-world corpus still growing |
 | `qntm-match` | `Catalog` trait and deterministic candidate matcher with evidence/confidence | unit tests; TMDB/AniList adapters are a gap |
-| `qntm-index` | Tantivy full-text/file-name search + SQLite relations/seen-set, forward-only schema version check | round-trip, replacement, persistence, filter and migration tests |
-| `qntm-api` | API v0: `/search`, `/streams/{type}/{id}` (explicit stub), `/torznab` caps/search, `/stats`, Stremio manifest/catalog/stream routes, `/{cfg}/...` variants | axum + tower tests against a real index; schema in [docs/openapi.json](docs/openapi.json) |
-| `qntm-cli` | `resolve`, `search`, `stats`, `harvest`, `serve` | offline pipeline test + ignored live spike test |
+| `qntm-index` | Tantivy full-text/file-name search + SQLite relations, schema v2 seen-set priority queue and retention decay (active → cold → forgotten), forward-only v1→v2 migration | round-trip, replacement, persistence, filter, queue/retry/aging, retention and migration tests |
+| `qntm-crawl` | Phase 1 crawler loop: bloom pre-check + SQLite seen-set queue, bounded BEP 9 fetches, exponential retry, watchdog throttle wiring, graceful shutdown/recovery, periodic retention and seeder re-check | deterministic offline tests with fake sampler/fetcher (resolve, retry, exhaustion, shutdown recovery) |
+| `qntm-api` | API v0: `/search`, `/streams/{type}/{id}` (explicit stub), `/torznab` caps/search, `/stats` (index + crawl counters), Stremio manifest/catalog/stream routes, `/{cfg}/...` variants | axum + tower tests against a real index; schema in [docs/openapi.json](docs/openapi.json) |
+| `qntm-cli` | `resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve` | offline pipeline test + ignored live spike test |
 
 `unsafe` is not allowed anywhere in this workspace. Indexes store metadata only — info hashes,
 names, file lists, sizes, source tags, seeders — never content, torrents or NZBs.
@@ -64,7 +65,8 @@ crates/
   qntm-dht/    wrapper over omnid-dht/omnid-core (pinned git rev): traits, politeness budget
   qntm-parse/  release/file-name parser
   qntm-match/  Catalog trait + confidence-scored matcher
-  qntm-index/  Tantivy + SQLite release index, routes, seen-set
+  qntm-index/  Tantivy + SQLite release index, routes, seen-set queue, retention
+  qntm-crawl/  Phase 1 crawler loop (sampler -> seen-set -> fetcher -> index)
   qntm-api/    HTTP API v0 + Stremio/Torznab endpoints
   qntm-cli/    qntm operator CLI
 docs/
@@ -78,8 +80,8 @@ docs/
 ```
 
 Dependency direction: `qntm-dht` and `qntm-parse` are leaves; `qntm-match` and `qntm-index`
-depend only on `qntm-parse`; `qntm-api` depends on `qntm-dht` + `qntm-index`; `qntm-cli` wires
-everything. Any future HTTP/IA/IPFS acquisition lands behind its own fetcher seam rather than in
+depend only on `qntm-parse`; `qntm-crawl` depends on `qntm-dht` + `qntm-index`; `qntm-api` depends
+on `qntm-dht` + `qntm-index`; `qntm-cli` wires everything. Any future HTTP/IA/IPFS acquisition lands behind its own fetcher seam rather than in
 the index or parser.
 
 ## Quick start
@@ -91,14 +93,18 @@ cargo run -p qntm-cli -- search matrix --limit 10
 # live BEP 9 spike (needs internet + UDP):
 cargo run -p qntm-cli -- --data-dir /tmp/qntm-spike resolve \
   08ada5a7a6183aae1e09d831df6748d566095a10 --timeout-secs 60
+# Phase 1 crawler (bounded run; see docs/GAPS.md for soak status):
+cargo run -p qntm-cli -- --politeness gentle crawl --seconds 60
+cargo run -p qntm-cli -- retention --min-seeders 1 --cold-after-days 30 --forget-after-days 90
 # API v0:
 cargo run -p qntm-cli -- serve --listen 127.0.0.1:7010
 ```
 
 Politeness presets: `--politeness gentle` (default; 20 packets/s, 8 concurrent BEP 9 fetches),
 `normal` (75/24) and `aggressive` (200/64, opt-in self-host). Values above the compiled-in
-ceilings are rejected before a socket opens. The watchdog policy is unit-tested but not wired into
-a long-running crawler yet (see GAPS).
+ceilings are rejected before a socket opens. `qntm-crawl` evaluates the watchdog policy over its
+rolling window and reduces/pauses metadata concurrency (error-rate and attempts are wired;
+metadata byte-rate accounting is still a gap — see GAPS).
 
 Engineering gate (Invincible kit):
 
@@ -117,7 +123,8 @@ Engineering gate (Invincible kit):
 - **18+ strictly opt-in:** adult content is off by default in every frontend, behind explicit age
   confirmation; a leak into default results is treated as a release blocker.
 - **Rollout gates (ADR-0003):** crawler runs privately on `ultra`/`optimus` first; public
-  `45.136.213.61` opens only after a 24 h soak and one retention cycle pass.
+  `45.136.213.61` opens only after a 24 h soak and one retention cycle pass. The crawler is not
+  enabled on qntm.sh and no soak has been run yet.
 - **Politeness is a budget:** ADR-0002 presets, ceilings and watchdog policy are enforced in code.
 - **Lean Rust:** no `unsafe`; dependencies are workspace-pinned; `Cargo.lock` is committed.
 - **Honesty:** every capability claim points at a test or measurement; gaps live in GAPS.md.

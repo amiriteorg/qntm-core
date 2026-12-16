@@ -151,12 +151,30 @@ static TAGS_START: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:(?:19|20)\d{2}|S\d{1,2}(?:E\d{1,3})?|\d{1,2}x\d{2,3}|\d{3,4}p|4k|uhd|web(?:-?dl|rip)?|blu-?ray|bdrip|brrip|hdtv|dvdrip|hdrip|remux)\b").unwrap()
 });
 static MARKER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:19|20)\d{2}|S\d{1,2}(?:E\d{1,3})?|\d{1,2}x\d{2,3}|DL|DUAL|DUBBED|SUBBED|SUBS?|AUDIO)$")
+    Regex::new(r"(?i)^(?:(?:19|20)\d{2}|S\d{1,2}(?:E\d{1,3}){0,2}|\d{1,2}x\d{2,3}|DL|DUAL|DUBBED|SUBBED|SUBS?|AUDIO)$")
         .unwrap()
 });
 static SXE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E?(\d{1,3}))?\b").unwrap());
 static X_FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})x(\d{1,3})\b").unwrap());
+static CHANNEL_LAYOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[257][ .]?[01]\b").unwrap());
+static HDR10_PLUS_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)hdr10\+").unwrap());
+static STREAM_SERVICES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:NF|AMZN|DSNP|HMAX|ATVP|PCOK|HULU|PMTP|STAN|CRAV)\b").unwrap());
+static CLEAN_TAGS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:10bit|8bit|hdr10\+?|hdr|sdr|dovi|dv|dolby[ .]?vision|proper|repack|extended|uncut|unrated|remastered|imax|multi|dual|subs?|dubbed|dub)\b").unwrap()
+});
+static EPISODE_TAG_STRIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bS\d{1,2}(?:[ ._-]?E\d{1,3})?(?:[ ._-]?E?\d{1,3})?\b").unwrap());
+static X_TAG_STRIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b\d{1,2}x\d{1,3}\b").unwrap());
+static SEASON_TAG_STRIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:season|series)[ ._-]?\d{1,2}\b").unwrap());
+static COMPLETE_TAG_STRIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:complete|full)[ ._-]+(?:series|season)\b").unwrap());
+static DV_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bdv\b").unwrap());
+static HDR10PLUS_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhdr10\s?\+").unwrap());
+static HDR10_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhdr10\b").unwrap());
+static HDR_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhdr\b").unwrap());
 static SEASON_PACK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bS(\d{1,2})\b").unwrap());
 static SEASON_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bseason[ ._-]?(\d{1,2})\b").unwrap());
 static COMPLETE: LazyLock<Regex> =
@@ -315,7 +333,7 @@ fn find_group(spaced: &str) -> Option<String> {
     None
 }
 
-fn clean_title(spaced: &str, year: Option<u16>, fansub: bool) -> String {
+fn clean_title(spaced: &str, year: Option<u16>, fansub: bool, video: bool) -> String {
     let mut text = spaced.to_string();
     if fansub {
         // Fansub names: "[Group] Title - 12 (1080p)" -> "Title".
@@ -350,29 +368,22 @@ fn clean_title(spaced: &str, year: Option<u16>, fansub: bool) -> String {
         cleaned_tail = NORDIC.replace_all(&cleaned_tail, " ").to_string();
         text = format!("{head}{cleaned_tail}");
     }
-    text = Regex::new(r"(?i)\b[257][ .]?[01]\b").unwrap().replace_all(&text, " ").to_string();
-    text = Regex::new(r"(?i)hdr10\+").unwrap().replace_all(&text, " ").to_string();
-    text = Regex::new(r"(?i)\b(?:NF|AMZN|DSNP|HMAX|ATVP|PCOK|HULU|PMTP|STAN|CRAV)\b")
-        .unwrap()
-        .replace_all(&text, " ")
-        .to_string();
-    text = Regex::new(r"(?i)\b(?:10bit|8bit|hdr10\+?|hdr|sdr|dovi|dv|dolby[ .]?vision|proper|repack|extended|uncut|unrated|remastered|imax|multi|dual|subs?|dubbed|dub)\b")
-        .unwrap()
-        .replace_all(&text, " ")
-        .to_string();
+    if video {
+        text = CHANNEL_LAYOUT.replace_all(&text, " ").to_string();
+    }
+    text = HDR10_PLUS_TAG.replace_all(&text, " ").to_string();
+    text = STREAM_SERVICES.replace_all(&text, " ").to_string();
+    text = CLEAN_TAGS.replace_all(&text, " ").to_string();
     text = BRACKETS.replace_all(&text, " ").to_string();
     text = PARENS.replace_all(&text, " ").to_string();
     if let Some(year) = year {
-        text = Regex::new(&format!(r"\b{year}\b")).unwrap().replace_all(&text, " ").to_string();
+        let year = year.to_string();
+        text = text.split_whitespace().filter(|word| *word != year).collect::<Vec<_>>().join(" ");
     }
-    text = Regex::new(r"(?i)\bS\d{1,2}(?:[ ._-]?E\d{1,3})?(?:[ ._-]?E?\d{1,3})?\b")
-        .unwrap()
-        .replace_all(&text, " ")
-        .to_string();
-    text = Regex::new(r"(?i)\b\d{1,2}x\d{1,3}\b").unwrap().replace_all(&text, " ").to_string();
-    text = Regex::new(r"(?i)\b(?:season|series)[ ._-]?\d{1,2}\b").unwrap().replace_all(&text, " ").to_string();
-    text =
-        Regex::new(r"(?i)\b(?:complete|full)[ ._-]+(?:series|season)\b").unwrap().replace_all(&text, " ").to_string();
+    text = EPISODE_TAG_STRIP.replace_all(&text, " ").to_string();
+    text = X_TAG_STRIP.replace_all(&text, " ").to_string();
+    text = SEASON_TAG_STRIP.replace_all(&text, " ").to_string();
+    text = COMPLETE_TAG_STRIP.replace_all(&text, " ").to_string();
     text = TRAILING_GROUP.replace(&text, "").to_string();
     text = text.replace(['.', '_'], " ").replace(['-', '–', '—'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() { spaced.trim().to_string() } else { text }
@@ -456,16 +467,13 @@ pub fn parse_release(raw: &str) -> ParsedRelease {
     let audio = AUDIO.iter().find(|(re, _)| re.is_match(&spaced)).map(|(_, value)| (*value).to_string());
     let hdr = {
         let lower = spaced.to_ascii_lowercase();
-        if lower.contains("dolby vision")
-            || lower.contains("dovi")
-            || Regex::new(r"(?i)\bdv\b").unwrap().is_match(&spaced)
-        {
+        if lower.contains("dolby vision") || lower.contains("dovi") || DV_WORD.is_match(&spaced) {
             Some("DV".to_string())
-        } else if Regex::new(r"(?i)\bhdr10\s?\+").unwrap().is_match(&spaced) {
+        } else if HDR10PLUS_WORD.is_match(&spaced) {
             Some("HDR10+".to_string())
-        } else if Regex::new(r"(?i)\bhdr10\b").unwrap().is_match(&spaced) {
+        } else if HDR10_WORD.is_match(&spaced) {
             Some("HDR10".to_string())
-        } else if Regex::new(r"(?i)\bhdr\b").unwrap().is_match(&spaced) {
+        } else if HDR_WORD.is_match(&spaced) {
             Some("HDR".to_string())
         } else {
             None
@@ -473,8 +481,13 @@ pub fn parse_release(raw: &str) -> ParsedRelease {
     };
     let (languages, multi) = detect_languages(&spaced);
     let group = find_group(original).or_else(|| find_group(&spaced));
-    let title = clean_title(&spaced, year, fansub);
     let kind = classify(ext.as_deref(), &resolution, &source, season, episode, fansub);
+    let title = clean_title(
+        &spaced,
+        year,
+        fansub,
+        matches!(kind, ReleaseKind::Movie | ReleaseKind::Series | ReleaseKind::Anime),
+    );
     if fansub && season.is_none() && episode.is_some() && complete {
         complete = false;
     }

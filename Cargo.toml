@@ -12,6 +12,7 @@ repository = "https://github.com/amiriteorg/qntm-core"
 
 [workspace.dependencies]
 qntm-dht = { path = "crates/qntm-dht" }
+qntm-crawl = { path = "crates/qntm-crawl" }
 qntm-parse = { path = "crates/qntm-parse" }
 qntm-match = { path = "crates/qntm-match" }
 qntm-index = { path = "crates/qntm-index" }

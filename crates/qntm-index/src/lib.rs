@@ -1,9 +1,8 @@
 //! The qntm-core index: a Tantivy full-text index plus a SQLite relation and
 //! seen-set store.
 //!
-//! Phase 0 scaffold establishes the schema, forward-only SQLite migrations and
-//! the spike path: DHT/BEP 9 metadata -> parser -> index -> search. Retention
-//! policies and group reputation are Phase 1/2 work.
+//! Phase 0/1: release search index, seen-set/priority queue backing, and
+//! retention decay (cold storage -> forgotten). Group reputation is Phase 2.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,7 +23,7 @@ use tantivy::tokenizer::{
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term};
 
 /// Version of the SQLite schema and on-disk index directory layout.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 pub const MAX_LIMIT: usize = 100;
 pub const MAX_OFFSET: usize = 10_000;
 const WRITER_HEAP_BYTES: usize = 50_000_000;
@@ -94,8 +93,60 @@ pub struct IndexStats {
     pub files: u64,
     pub total_bytes: u64,
     pub seen_hashes: u64,
+    pub cold: u64,
     pub tantivy_docs: u64,
     pub last_updated: Option<i64>,
+}
+
+/// A sampled info hash awaiting metadata resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeenCandidate {
+    pub info_hash: [u8; 20],
+    pub priority: f32,
+}
+
+/// One claimed queue item. `attempts` is the attempt number just claimed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub info_hash: String,
+    pub attempts: u32,
+    pub priority: f32,
+    pub first_seen: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CrawlStats {
+    /// Total rows in the seen-set.
+    pub seen: u64,
+    pub queued: u64,
+    pub fetching: u64,
+    pub retry: u64,
+    pub indexed: u64,
+    pub failed: u64,
+    /// Sum of fetch attempts across the seen-set.
+    pub attempts: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetentionPolicy {
+    /// Releases below this seeder/peer floor are eligible for cold storage.
+    pub min_seeders: u32,
+    /// Days without a healthy peer count before cold storage.
+    pub cold_after_days: u32,
+    /// Days in cold storage before a row is forgotten.
+    pub forget_after_days: u32,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self { min_seeders: 1, cold_after_days: 30, forget_after_days: 90 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetentionReport {
+    pub marked_cold: u64,
+    pub forgotten: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -215,7 +266,7 @@ fn normalize_hash(raw: &str) -> Result<String> {
     Ok(hash)
 }
 
-const SQLITE_SCHEMA: &str = r#"
+const SQLITE_SCHEMA_V2: &str = r#"
 CREATE TABLE IF NOT EXISTS torrents (
     info_hash TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -224,7 +275,8 @@ CREATE TABLE IF NOT EXISTS torrents (
     private INTEGER NOT NULL DEFAULT 0,
     peers INTEGER,
     first_seen INTEGER NOT NULL,
-    last_seen INTEGER NOT NULL
+    last_seen INTEGER NOT NULL,
+    cold_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS files (
     info_hash TEXT NOT NULL REFERENCES torrents(info_hash) ON DELETE CASCADE,
@@ -243,11 +295,29 @@ CREATE TABLE IF NOT EXISTS seen (
     info_hash TEXT PRIMARY KEY,
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 1,
+    attempts INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'seen',
-    next_retry_at INTEGER
+    next_retry_at INTEGER,
+    priority REAL NOT NULL DEFAULT 0.5,
+    last_attempt_at INTEGER,
+    last_error TEXT,
+    resolved_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_torrents_last_seen ON torrents(last_seen);
+CREATE INDEX IF NOT EXISTS idx_torrents_cold ON torrents(cold_at);
+CREATE INDEX IF NOT EXISTS idx_seen_schedule ON seen(state, next_retry_at, priority);
+"#;
+
+/// Forward-only migration from schema v1 (Phase 0) to v2 (Phase 1 queue/retention).
+const MIGRATE_V1_TO_V2: &str = r#"
+ALTER TABLE torrents ADD COLUMN cold_at INTEGER;
+ALTER TABLE seen ADD COLUMN priority REAL NOT NULL DEFAULT 0.5;
+ALTER TABLE seen ADD COLUMN last_attempt_at INTEGER;
+ALTER TABLE seen ADD COLUMN last_error TEXT;
+ALTER TABLE seen ADD COLUMN resolved_at INTEGER;
+UPDATE seen SET resolved_at = last_seen WHERE state = 'indexed' AND resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_torrents_cold ON torrents(cold_at);
+CREATE INDEX IF NOT EXISTS idx_seen_schedule ON seen(state, next_retry_at, priority);
 "#;
 
 fn open_store(path: &Path) -> Result<Connection> {
@@ -257,7 +327,11 @@ fn open_store(path: &Path) -> Result<Connection> {
     let version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     match version {
         0 => {
-            conn.execute_batch(SQLITE_SCHEMA)?;
+            conn.execute_batch(SQLITE_SCHEMA_V2)?;
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION as i64)?;
+        }
+        1 => {
+            conn.execute_batch(MIGRATE_V1_TO_V2)?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION as i64)?;
         }
         v if v == SCHEMA_VERSION => {}
@@ -324,7 +398,8 @@ impl QntmIndex {
                 piece_length = excluded.piece_length,
                 private = excluded.private,
                 peers = COALESCE(excluded.peers, torrents.peers),
-                last_seen = excluded.last_seen",
+                last_seen = CASE WHEN excluded.peers = 0 THEN torrents.last_seen ELSE excluded.last_seen END,
+                cold_at = NULL",
             params![
                 hash,
                 input.name,
@@ -351,8 +426,14 @@ impl QntmIndex {
             )?;
         }
         tx.execute(
-            "INSERT INTO seen (info_hash, first_seen, last_seen, attempts, state) VALUES (?1, ?2, ?3, 1, 'indexed')
-             ON CONFLICT(info_hash) DO UPDATE SET last_seen = excluded.last_seen, state = 'indexed'",
+            "INSERT INTO seen (info_hash, first_seen, last_seen, attempts, state, priority, resolved_at)
+             VALUES (?1, ?2, ?3, 1, 'indexed', 0.5, ?3)
+             ON CONFLICT(info_hash) DO UPDATE SET
+                last_seen = excluded.last_seen,
+                state = 'indexed',
+                resolved_at = excluded.resolved_at,
+                next_retry_at = NULL,
+                last_error = NULL",
             params![hash, input.seen_at, input.seen_at],
         )?;
         tx.commit()?;
@@ -474,12 +555,15 @@ impl QntmIndex {
             })?;
         let files: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
         let seen_hashes: i64 = conn.query_row("SELECT COUNT(*) FROM seen", [], |row| row.get(0))?;
+        let cold: i64 =
+            conn.query_row("SELECT COUNT(*) FROM torrents WHERE cold_at IS NOT NULL", [], |row| row.get(0))?;
         Ok(IndexStats {
             schema_version: SCHEMA_VERSION,
             torrents: torrents as u64,
             files: files as u64,
             total_bytes: total_bytes as u64,
             seen_hashes: seen_hashes as u64,
+            cold: cold as u64,
             tantivy_docs: self.reader.searcher().num_docs(),
             last_updated,
         })
@@ -510,6 +594,232 @@ impl QntmIndex {
         let exists: Option<i64> =
             conn.query_row("SELECT 1 FROM seen WHERE info_hash = ?1", params![hash], |row| row.get(0)).optional()?;
         Ok(exists.is_some())
+    }
+
+    /// Queue freshly sampled hashes. Existing rows are kept (`INSERT OR IGNORE`),
+    /// so restarts never refetch a hash that is already known.
+    pub fn enqueue_hashes(&self, candidates: &[SeenCandidate], source: &str, now: i64) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tx = conn.transaction()?;
+        let mut added = 0usize;
+        for candidate in candidates {
+            let hash = hex_encode(&candidate.info_hash);
+            let priority = f64::from(candidate.priority.clamp(0.0, 1.0));
+            let inserted = tx.execute(
+                "INSERT OR IGNORE INTO seen (info_hash, first_seen, last_seen, attempts, state, priority)
+                 VALUES (?1, ?2, ?2, 0, 'seen', ?3)",
+                params![hash, now, priority],
+            )?;
+            if inserted > 0 {
+                added += 1;
+                if !source.is_empty() {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO routes (info_hash, source, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)",
+                        params![hash, source, now],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// Reset in-flight claims after a restart so they are retried promptly.
+    pub fn recover_fetching(&self, now: i64) -> Result<u64> {
+        let conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let changed = conn.execute(
+            "UPDATE seen SET state = 'retry', next_retry_at = ?1, last_error = 'worker restarted' WHERE state = 'fetching'",
+            params![now],
+        )?;
+        Ok(changed as u64)
+    }
+
+    /// Claim up to `limit` due queue entries, incrementing their attempts and
+    /// marking them `fetching`. Priority combines the sampled priority with an
+    /// explicit aging bonus (`aging_per_day`) so cold hashes are not starved.
+    pub fn claim_candidates(
+        &self,
+        limit: usize,
+        now: i64,
+        max_attempts: u32,
+        aging_per_day: f64,
+    ) -> Result<Vec<QueueItem>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tx = conn.transaction()?;
+        let rows = {
+            let mut stmt = tx.prepare(
+                "SELECT info_hash, attempts, priority, first_seen FROM seen
+                 WHERE state IN ('seen', 'retry') AND attempts < ?3
+                   AND (next_retry_at IS NULL OR next_retry_at <= ?1)
+                 ORDER BY (priority + ((?1 - first_seen) / 86400.0) * ?4) DESC, first_seen ASC
+                 LIMIT ?2",
+            )?;
+            let mapped = stmt.query_map(params![now, limit as i64, i64::from(max_attempts), aging_per_day], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)? as u32,
+                    row.get::<_, f64>(2)? as f32,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            mapped.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let mut items = Vec::with_capacity(rows.len());
+        for (info_hash, attempts, priority, first_seen) in rows {
+            tx.execute(
+                "UPDATE seen SET attempts = attempts + 1, state = 'fetching', last_attempt_at = ?2 WHERE info_hash = ?1",
+                params![info_hash, now],
+            )?;
+            items.push(QueueItem { info_hash, attempts: attempts + 1, priority, first_seen });
+        }
+        tx.commit()?;
+        Ok(items)
+    }
+
+    /// Schedule a failed fetch for retry with the caller-computed backoff time.
+    pub fn mark_retry(&self, info_hash: &str, next_retry_at: i64, error: &str, now: i64) -> Result<()> {
+        let hash = normalize_hash(info_hash)?;
+        let conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        conn.execute(
+            "UPDATE seen SET state = 'retry', next_retry_at = ?2, last_error = ?3, last_seen = ?4 WHERE info_hash = ?1",
+            params![hash, next_retry_at, truncate_error(error), now],
+        )?;
+        Ok(())
+    }
+
+    /// Mark a hash failed after exhausting attempts (never retried automatically).
+    pub fn mark_failed(&self, info_hash: &str, error: &str, now: i64) -> Result<()> {
+        let hash = normalize_hash(info_hash)?;
+        let conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        conn.execute(
+            "UPDATE seen SET state = 'failed', next_retry_at = NULL, last_error = ?2, last_seen = ?3 WHERE info_hash = ?1",
+            params![hash, truncate_error(error), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn crawl_stats(&self) -> Result<CrawlStats> {
+        let conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut stats = CrawlStats::default();
+        {
+            let mut stmt = conn.prepare("SELECT state, COUNT(*) FROM seen GROUP BY state")?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (state, count) = row?;
+                let count = count as u64;
+                stats.seen += count;
+                match state.as_str() {
+                    "seen" => stats.queued = count,
+                    "fetching" => stats.fetching = count,
+                    "retry" => stats.retry = count,
+                    "indexed" => stats.indexed = count,
+                    "failed" => stats.failed = count,
+                    _ => {}
+                }
+            }
+        }
+        stats.attempts =
+            conn.query_row("SELECT COALESCE(SUM(attempts), 0) FROM seen", [], |row| row.get::<_, i64>(0))? as u64;
+        Ok(stats)
+    }
+
+    /// Requeue active releases not verified since `older_than` (sampled seeder
+    /// re-check input). Their attempts counter restarts for the new check.
+    pub fn requeue_stale(&self, older_than: i64, limit: usize, now: i64) -> Result<u64> {
+        if limit == 0 {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tx = conn.transaction()?;
+        let hashes = {
+            let mut stmt = tx.prepare(
+                "SELECT info_hash FROM torrents WHERE cold_at IS NULL AND last_seen < ?1 ORDER BY last_seen ASC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![older_than, limit as i64], |row| row.get::<_, String>(0))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let mut requeued = 0u64;
+        for hash in &hashes {
+            let changed = tx.execute(
+                "UPDATE seen SET state = 'seen', attempts = 0, next_retry_at = ?2, last_error = NULL, last_attempt_at = NULL
+                 WHERE info_hash = ?1 AND state != 'fetching'",
+                params![hash.as_str(), now],
+            )?;
+            if changed > 0 {
+                requeued += 1;
+            } else {
+                let exists: Option<i64> = tx
+                    .query_row("SELECT 1 FROM seen WHERE info_hash = ?1", params![hash.as_str()], |row| row.get(0))
+                    .optional()?;
+                if exists.is_none() {
+                    tx.execute(
+                        "INSERT INTO seen (info_hash, first_seen, last_seen, attempts, state, next_retry_at, priority)
+                         VALUES (?1, ?2, ?2, 0, 'seen', ?3, 0.5)",
+                        params![hash.as_str(), now, now],
+                    )?;
+                    requeued += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(requeued)
+    }
+
+    /// Apply retention decay: mark low-seeder stale releases cold (removed from
+    /// Tantivy search) and forget cold releases older than the forget window.
+    pub fn apply_retention(&self, policy: RetentionPolicy, now: i64) -> Result<RetentionReport> {
+        let cold_cutoff = now - (i64::from(policy.cold_after_days) * 86_400);
+        let forget_cutoff = now - (i64::from(policy.forget_after_days) * 86_400);
+        let mut conn = self.conn.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tx = conn.transaction()?;
+        let cold_hashes = {
+            let mut stmt = tx.prepare(
+                "SELECT info_hash FROM torrents
+                 WHERE cold_at IS NULL AND last_seen < ?1 AND COALESCE(peers, 0) < ?2",
+            )?;
+            let rows =
+                stmt.query_map(params![cold_cutoff, i64::from(policy.min_seeders)], |row| row.get::<_, String>(0))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let forget_hashes = {
+            let mut stmt = tx.prepare("SELECT info_hash FROM torrents WHERE cold_at IS NOT NULL AND cold_at < ?1")?;
+            let rows = stmt.query_map(params![forget_cutoff], |row| row.get::<_, String>(0))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for hash in &cold_hashes {
+            tx.execute("UPDATE torrents SET cold_at = ?2 WHERE info_hash = ?1", params![hash.as_str(), now])?;
+        }
+        for hash in &forget_hashes {
+            tx.execute("DELETE FROM torrents WHERE info_hash = ?1", params![hash.as_str()])?;
+            tx.execute("DELETE FROM routes WHERE info_hash = ?1", params![hash.as_str()])?;
+            tx.execute("DELETE FROM seen WHERE info_hash = ?1", params![hash.as_str()])?;
+        }
+        tx.commit()?;
+        drop(conn);
+        let mut removed = cold_hashes.clone();
+        removed.extend(forget_hashes.iter().cloned());
+        if !removed.is_empty() {
+            self.delete_documents(&removed)?;
+        }
+        Ok(RetentionReport { marked_cold: cold_hashes.len() as u64, forgotten: forget_hashes.len() as u64 })
+    }
+
+    fn delete_documents(&self, hashes: &[String]) -> Result<()> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let f = self.fields;
+        let mut writer = self.writer.lock().unwrap_or_else(|poison| poison.into_inner());
+        for hash in hashes {
+            writer.delete_term(Term::from_field_text(f.info_hash, hash));
+        }
+        writer.commit()?;
+        drop(writer);
+        self.reader.reload()?;
+        Ok(())
     }
 
     /// Full-text and file-level search over the committed index.
@@ -605,6 +915,14 @@ impl QntmIndex {
             took_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
     }
+}
+
+fn hex_encode(bytes: &[u8; 20]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn truncate_error(error: &str) -> String {
+    error.chars().take(240).collect()
 }
 
 fn text_of(doc: &TantivyDocument, field: Field) -> String {
@@ -745,5 +1063,169 @@ mod tests {
         conn.pragma_update(None, "user_version", 999_i64).unwrap();
         drop(conn);
         assert!(matches!(QntmIndex::open(dir.path()), Err(IndexError::SchemaVersion { found: 999, .. })));
+    }
+
+    fn hash(byte: u8) -> String {
+        format!("{byte:02x}").repeat(20)
+    }
+
+    fn candidate(byte: u8, priority: f32) -> SeenCandidate {
+        SeenCandidate { info_hash: [byte; 20], priority }
+    }
+
+    #[test]
+    fn queue_claims_dedupes_ages_and_schedules_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = QntmIndex::open(dir.path()).unwrap();
+        let now = 1_800_000_000_i64;
+        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.2), candidate(2, 0.9)], "dht", now).unwrap(), 2);
+        assert_eq!(index.enqueue_hashes(&[candidate(1, 0.1)], "dht", now).unwrap(), 0, "seen hashes are not re-queued");
+
+        let claimed = index.claim_candidates(1, now, 2, 0.0).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].info_hash, hash(2), "higher priority claimed first");
+        assert_eq!(claimed[0].attempts, 1);
+        let stats = index.crawl_stats().unwrap();
+        assert_eq!((stats.seen, stats.queued, stats.fetching, stats.attempts), (2, 1, 1, 1));
+
+        let second = index.claim_candidates(1, now, 2, 0.0).unwrap();
+        assert_eq!(second[0].info_hash, hash(1));
+        assert!(index.claim_candidates(1, now, 2, 0.0).unwrap().is_empty(), "fetching rows are not claimed twice");
+
+        index.mark_retry(&hash(2), now + 300, "timeout", now).unwrap();
+        assert!(index.claim_candidates(10, now + 100, 2, 0.0).unwrap().is_empty(), "backoff not elapsed");
+        let retried = index.claim_candidates(10, now + 400, 2, 0.0).unwrap();
+        assert_eq!(retried[0].info_hash, hash(2));
+        assert_eq!(retried[0].attempts, 2);
+
+        index.mark_failed(&hash(2), "peer failure", now + 400).unwrap();
+        let stats = index.crawl_stats().unwrap();
+        assert_eq!(stats.failed, 1);
+        assert!(index.claim_candidates(10, now + 10_000, 2, 0.0).unwrap().iter().all(|item| item.info_hash != hash(2)));
+
+        assert_eq!(index.recover_fetching(now + 401).unwrap(), 1);
+        let recovered = index.claim_candidates(10, now + 402, 2, 0.0).unwrap();
+        assert_eq!(recovered[0].info_hash, hash(1));
+        assert_eq!(recovered[0].attempts, 2);
+
+        // Aging gives an old low-priority hash a turn ahead of a fresh high-priority one.
+        let dir2 = tempfile::tempdir().unwrap();
+        let index2 = QntmIndex::open(dir2.path()).unwrap();
+        index2.enqueue_hashes(&[candidate(3, 0.0)], "dht", now - 10 * 86_400).unwrap();
+        index2.enqueue_hashes(&[candidate(4, 0.9)], "dht", now).unwrap();
+        let aged = index2.claim_candidates(1, now, 2, 0.2).unwrap();
+        assert_eq!(aged[0].info_hash, hash(3));
+    }
+
+    #[test]
+    fn retention_marks_cold_removes_from_search_and_forgets() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = QntmIndex::open(dir.path()).unwrap();
+        let now = 1_800_000_000_i64;
+        let old = now - 60 * 86_400;
+        let mut low = sintel();
+        low.info_hash = hash(0x11);
+        low.peers = Some(0);
+        low.seen_at = old;
+        let mut healthy = matrix();
+        healthy.info_hash = hash(0x22);
+        healthy.peers = Some(10);
+        healthy.seen_at = old;
+        let mut recent = sintel();
+        recent.info_hash = hash(0x33);
+        recent.name = "Recent.Film.2024.1080p.WEB-DL.x264-GRP".into();
+        recent.peers = Some(10);
+        recent.seen_at = now - 86_400;
+        index.upsert_torrent(&low).unwrap();
+        index.upsert_torrent(&healthy).unwrap();
+        index.upsert_torrent(&recent).unwrap();
+
+        // A low-peer recheck must not refresh last_seen (otherwise decay would never fire).
+        let mut low_again = low.clone();
+        low_again.seen_at = now;
+        index.upsert_torrent(&low_again).unwrap();
+        assert_eq!(index.get_torrent(&low.info_hash).unwrap().unwrap().last_seen, old);
+
+        let policy = RetentionPolicy { min_seeders: 5, cold_after_days: 30, forget_after_days: 90 };
+        assert_eq!(index.search(&SearchQuery { text: "sintel".into(), ..Default::default() }).unwrap().total, 2);
+        let report = index.apply_retention(policy, now).unwrap();
+        assert_eq!(report, RetentionReport { marked_cold: 1, forgotten: 0 });
+        assert_eq!(index.stats().unwrap().cold, 1);
+        let remaining = index.search(&SearchQuery { text: "sintel".into(), ..Default::default() }).unwrap();
+        assert_eq!(remaining.total, 1);
+        assert_eq!(remaining.hits[0].info_hash, hash(0x33), "recent file stays searchable");
+        assert_eq!(
+            index.search(&SearchQuery { text: "matrix".into(), ..Default::default() }).unwrap().total,
+            1,
+            "healthy release stays active"
+        );
+        assert!(index.get_torrent(&low.info_hash).unwrap().is_some(), "cold row remains in SQLite");
+
+        // One retention cycle later the cold row is forgotten everywhere.
+        let later = now + 91 * 86_400;
+        let report = index.apply_retention(policy, later).unwrap();
+        assert_eq!(report, RetentionReport { marked_cold: 0, forgotten: 1 });
+        assert!(index.get_torrent(&low.info_hash).unwrap().is_none());
+        assert!(!index.seen_contains(&low.info_hash).unwrap());
+        assert_eq!(index.stats().unwrap().cold, 0);
+        assert_eq!(index.search(&SearchQuery { text: "matrix".into(), ..Default::default() }).unwrap().total, 1);
+    }
+
+    #[test]
+    fn requeue_stale_rechecks_active_releases() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = QntmIndex::open(dir.path()).unwrap();
+        let now = 1_800_000_000_i64;
+        index.upsert_torrent(&sintel()).unwrap();
+        assert_eq!(index.requeue_stale(now + 1, 10, now).unwrap(), 1);
+        let stats = index.crawl_stats().unwrap();
+        assert_eq!((stats.queued, stats.indexed), (1, 0));
+        let claimed = index.claim_candidates(10, now, 2, 0.0).unwrap();
+        assert_eq!(claimed[0].info_hash, sintel().info_hash);
+        assert_eq!(claimed[0].attempts, 1);
+    }
+
+    #[test]
+    fn migrates_v1_store_forward_to_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join(SQLITE_FILE)).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE torrents (
+                info_hash TEXT PRIMARY KEY, name TEXT NOT NULL, total_size INTEGER NOT NULL,
+                piece_length INTEGER, private INTEGER NOT NULL DEFAULT 0, peers INTEGER,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL
+            );
+            CREATE TABLE files (
+                info_hash TEXT NOT NULL REFERENCES torrents(info_hash) ON DELETE CASCADE,
+                path TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (info_hash, path)
+            );
+            CREATE TABLE routes (
+                info_hash TEXT NOT NULL, source TEXT NOT NULL, first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL, PRIMARY KEY (info_hash, source)
+            );
+            CREATE TABLE seen (
+                info_hash TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'seen', next_retry_at INTEGER
+            );
+            INSERT INTO seen (info_hash, first_seen, last_seen, attempts, state)
+            VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1, 1, 1, 'indexed');
+            PRAGMA user_version = 1;
+            "#,
+        )
+        .unwrap();
+        drop(conn);
+        let index = QntmIndex::open(dir.path()).unwrap();
+        let stats = index.stats().unwrap();
+        assert_eq!(stats.schema_version, 2);
+        assert_eq!(stats.seen_hashes, 1);
+        let crawl = index.crawl_stats().unwrap();
+        assert_eq!(crawl.indexed, 1);
+        index.enqueue_hashes(&[candidate(9, 0.5)], "dht", 10).unwrap();
+        assert_eq!(index.claim_candidates(10, 10, 2, 0.0).unwrap().len(), 1);
+        assert_eq!(
+            index.enqueue_hashes(&[SeenCandidate { info_hash: [0xaa; 20], priority: 0.4 }], "dht", 10).unwrap(),
+            0
+        );
     }
 }

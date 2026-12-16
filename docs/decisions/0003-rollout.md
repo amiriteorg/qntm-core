@@ -73,6 +73,8 @@ Consequences and risks:
 
 Verification / rollback checks:
 
-- Phase 0 status: ADR recorded; crawler not yet implemented (GAPS). The Phase 1 soak/retention
-  run logs and `/stats` output must be committed to `docs/` (or evidence referenced there)
-  before any public cutover.
+- Phase 1 status: the crawler loop, seen-set priority queue, retention decay (active → cold →
+  forgotten) and bounded CLI `crawl` command exist and are offline-tested. No private soak or
+  retention cycle has been run yet, and the crawler is not enabled on any public instance; the
+  soak/retention run logs and `/stats` output must be committed to `docs/` (or evidence referenced
+  there) before any public cutover. See `docs/GAPS.md` for status.

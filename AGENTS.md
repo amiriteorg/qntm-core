@@ -11,19 +11,21 @@ separate multi-network mission. See `README.md` for users and `.agents/README.md
   forked source), `Sampler` and `MetadataFetcher` seams, `politeness` budget + watchdog policy.
 - `crates/qntm-parse` — raw release/file-name parser (`ParsedRelease`, `ReleaseKind`).
 - `crates/qntm-match` — `Catalog` trait, deterministic candidate matcher with evidence/confidence.
-- `crates/qntm-index` — Tantivy release/file search + SQLite relations and seen-set, forward-only
-  schema migrations.
+- `crates/qntm-index` — Tantivy release/file search + SQLite relations and seen-set queue,
+  retention decay (schema v2), forward-only migrations.
+- `crates/qntm-crawl` — Phase 1 crawler loop (bloom pre-check, bounded BEP 9 fetches, retry/backoff,
+  watchdog throttle, shutdown recovery, retention/re-check cadence).
 - `crates/qntm-api` — axum HTTP API v0 and Stremio/Torznab endpoints; `StreamResolver` seam (Phase
   0 stub labelled `x-qntm-stage: phase0-stub`).
-- `crates/qntm-cli` — `qntm` operator CLI (`resolve`, `search`, `stats`, `harvest`, `serve`).
+- `crates/qntm-cli` — `qntm` operator CLI (`resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve`).
 - `docs/decisions/` — ADRs (0001 convergence/layout, 0002 politeness, 0003 rollout).
 - `docs/mcp-tools.json` — MCP v0 tool contract (search, best_release, resolve_streams, play);
   `docs/openapi.json` references it via `x-mcp-tools`.
 - `docs/audit.md` — current quantum-stremio data flow; `docs/openapi.json` — API v0 schema;
   `docs/GAPS.md` — honest unimplemented/verified-later list.
 
-Dependencies point down: `qntm-dht`/`qntm-parse` → (`qntm-match`, `qntm-index`) → `qntm-api` →
-`qntm-cli`. No crate may depend upward; UI/transport stays out of core logic.
+Dependencies point down: `qntm-dht`/`qntm-parse` → (`qntm-match`, `qntm-index`) → (`qntm-crawl`,
+`qntm-api`) → `qntm-cli`. No crate may depend upward; UI/transport stays out of core logic.
 
 ## Authoritative commands
 
@@ -34,7 +36,7 @@ Dependencies point down: `qntm-dht`/`qntm-parse` → (`qntm-match`, `qntm-index`
   `cargo test --workspace -- --ignored --nocapture`
 - Live spike into the index:
   `cargo run -q -p qntm-cli -- --data-dir <tmp> resolve 08ada5a7a6183aae1e09d831df6748d566095a10 --timeout-secs 60`
-- CLI: `cargo run -p qntm-cli -- <command>` (`resolve`, `search`, `stats`, `harvest`, `serve`)
+- CLI: `cargo run -p qntm-cli -- <command>` (`resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve`)
 - Evidence: `.agents/evidence/` is hash-chained; verify with `./.agents/bin/eng evidence verify`.
 - Security: `./.agents/bin/eng security`.
 
