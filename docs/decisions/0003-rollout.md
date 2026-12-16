@@ -74,7 +74,9 @@ Consequences and risks:
 Verification / rollback checks:
 
 - Phase 1 status: the crawler loop, seen-set priority queue, retention decay (active → cold →
-  forgotten) and bounded CLI `crawl` command exist and are offline-tested. No private soak or
-  retention cycle has been run yet, and the crawler is not enabled on any public instance; the
-  soak/retention run logs and `/stats` output must be committed to `docs/` (or evidence referenced
-  there) before any public cutover. See `docs/GAPS.md` for status.
+  forgotten) and CLI `crawl` command exist and are offline-tested. A private gentle-budget soak
+  is running on `ultra` since `2026-12-16T22:19:41Z` with loopback-only `/stats`; a retention
+  cycle was exercised on a copy of real data. The 24 h soak is not complete, `optimus` is not yet
+  reachable by SSH key, and the crawler is not enabled on any public instance. The in-progress
+  record is [docs/soak-2026-12-16.md](../soak-2026-12-16.md); final soak/retention results must be
+  recorded there before any public cutover. See `docs/GAPS.md` for status.

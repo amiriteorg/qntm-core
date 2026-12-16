@@ -62,9 +62,11 @@ throughput and latency claims wait for the Phase 1/2 benchmarks listed in `docs/
 
 A 20-second `--politeness gentle crawl` against the real DHT sampled 256 hashes, resolved and
 indexed 3 releases and exited cleanly (`failed=0`, 8 retry rows, 8 in-flight claims recovered on
-shutdown; `stats` showed schema v2 with `queued=245 indexed=3`). This is a wiring smoke, not a
-soak: no multi-hour run, watchdog byte-rate accounting or retention cycle has been measured live
-yet — see `docs/GAPS.md`.
+shutdown; `stats` showed schema v2 with `queued=245 indexed=3`). A private gentle-budget soak is
+now running on `ultra` (started `2026-12-16T22:19:41Z`); status, retention-on-copy results and
+remaining gates are tracked in [docs/soak-2026-12-16.md](docs/soak-2026-12-16.md). This is not yet
+a passed 24 h soak: watchdog byte-rate accounting, final memory/disk/yield numbers and public
+cutover remain pending — see `docs/GAPS.md`.
 
 ## Deployment
 
