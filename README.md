@@ -120,7 +120,7 @@ Politeness presets: `--politeness gentle` (default; 20 packets/s, 8 concurrent B
 `normal` (75/24) and `aggressive` (200/64, opt-in self-host). Values above the compiled-in
 ceilings are rejected before a socket opens. `qntm-crawl` evaluates the watchdog policy over a
 10-minute rolling window, reduces/pauses metadata concurrency, and caps the unclaimed queue at
-100,000 hashes (lowest-priority/oldest trimmed; retries/fetching kept). Error-rate throttling is
+1,000,000 hashes (lowest-priority/oldest trimmed; retries/fetching kept). Error-rate throttling is
 wired; metadata byte-rate accounting is still a gap — see GAPS.
 
 Engineering gate (Invincible kit):

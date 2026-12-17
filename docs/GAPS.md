@@ -25,7 +25,7 @@ the README.
   cold/forget search removal and v1 migration. `qntm-cli stats` and API `/stats` expose crawl and
   cold counters.
 - `qntm-crawl`: Phase 1 crawler loop — counting bloom pre-check (SQLite remains authoritative),
-  priority queue claims, bounded sampled queue (`max_queue = 100_000`, trims lowest-priority /
+  priority queue claims, bounded sampled queue (`max_queue = 1_000_000`, trims lowest-priority /
   oldest unclaimed rows and keeps retries/fetching), bounded concurrent BEP 9 fetches with
   per-fetch timeout, exponential retry with max attempts, watchdog policy evaluation on a 10 min
   rolling window (`Normal`/`Gentle`/`Pause`) capping metadata concurrency, periodic retention +

@@ -78,7 +78,7 @@ impl Default for CrawlerConfig {
             watchdog: WatchdogPolicy::default(),
             watchdog_window: Duration::from_secs(600),
             aging_per_day: 0.05,
-            max_queue: 100_000,
+            max_queue: 1_000_000,
             bloom_expected: 1_000_000,
             retention: Some(RetentionPolicy::default()),
             recheck_after_secs: Some(7 * 86_400),
@@ -519,6 +519,12 @@ mod tests {
         assert!(is_watchdog_failure(&DhtError::NotReady));
         assert!(is_watchdog_failure(&DhtError::Timeout(Duration::from_secs(75))));
         assert!(is_watchdog_failure(&DhtError::Io(std::io::Error::other("down"))));
+    }
+
+    #[test]
+    fn default_queue_cap_is_one_million() {
+        assert_eq!(CrawlerConfig::default().max_queue, 1_000_000);
+        assert_eq!(CrawlerConfig::for_budget(PolitenessBudget::gentle()).max_queue, 1_000_000);
     }
 
     #[test]
