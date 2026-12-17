@@ -61,7 +61,7 @@ the README.
   retries=8`, 8 in-flight claims recovered on shutdown; `seen=256 queued=245 retry=8 indexed=3`,
   schema v2), including `Mystic.Pizza.1988.1080p.BluRay.x264.DTS-FGT` and a 174-peer archive.
   The private soak service is deployed on `ultra` per [docs/operations.md](operations.md) and
-  clean soak at `2026-12-16T23:40:48Z` at gentle budget (earlier runs used to find/fix queue-bound, event-loop and watchdog-window issues), loopback-only `/stats`; the in-progress
+  clean soak at `2026-12-17T00:12:40Z` at gentle budget (earlier runs used to find/fix queue-bound, event-loop and watchdog-window issues), loopback-only `/stats`; the in-progress
   log and a retention-on-copy run are in [docs/soak-2026-12-16.md](soak-2026-12-16.md). Final 24 h
   counters and memory/disk measurements are still required before the ADR-0003 gates pass;
   optimus is not deployed because SSH public-key auth is currently rejected. The crawler is not
