@@ -66,10 +66,11 @@ the README.
   counters and memory/disk measurements are still required before the ADR-0003 gates pass;
   optimus is not deployed because SSH public-key auth is currently rejected. The crawler is not
   enabled on qntm.sh.
-- **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl`, but
-  metadata bytes received are not yet metered into the watchdog window (the `MetadataFetcher`
-  seam does not expose raw metadata byte counts), so the byte-rate branch of the policy is
-  unit-tested but not fed live data. Sampler packet rate is enforced by omnid's pacer; the
+- **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl` and
+  counts only unexpected local/transport failures, not expected random-hash misses; metadata
+  bytes received are not yet metered into the watchdog window (the `MetadataFetcher` seam does
+  not expose raw metadata byte counts), so the byte-rate branch of the policy is unit-tested but
+  not fed live data. Sampler packet rate is enforced by omnid's pacer; the
   crawler does not count outbound sample traffic in `/stats` beyond DHT status.
 - **Priority signals:** queue priority uses a hash-derived baseline plus age and trims the
   lowest-priority/oldest unclaimed rows above `max_queue`; seeder hotness and explicit requeue

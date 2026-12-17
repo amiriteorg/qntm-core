@@ -52,9 +52,12 @@ Decision:
    - otherwise `Normal`.
    `qntm-crawl` evaluates this on a 10-minute rolling window (the default `watchdog_window`,
    matching `min_attempts = 100` at gentle fetch rates) and caps metadata concurrency (`Normal`,
-   `Gentle`, `Pause`). Attempts/error-rate throttling is wired and offline-tested; metadata
-   byte-rate accounting is still a gap (the fetcher seam does not yet emit raw metadata byte
-   counts — see `docs/GAPS.md`).
+   `Gentle`, `Pause`). The error rate counts unexpected local/transport failures (`NotReady`,
+   overall `Timeout`, `Io`); expected per-hash outcomes (`NoPeers`, `PeersFailed`, `BadMetadata`,
+   `TooLarge`) are normal random-sampling misses (target yield is ~1-in-11) and do not pause the
+   crawler. Attempts/error-rate throttling is wired and offline-tested; metadata byte-rate
+   accounting is still a gap (the fetcher seam does not yet emit raw metadata byte counts — see
+   `docs/GAPS.md`).
 
 4. **Other acquisition sources:** any future HTTP crawler in qntm-core (tracker RSS, Torznab,
    IA/IPFS) follows the same posture: explicit timeout, bounded concurrency, robots.txt courtesy,
