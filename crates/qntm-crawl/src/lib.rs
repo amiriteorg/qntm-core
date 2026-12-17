@@ -173,6 +173,14 @@ pub fn torrent_input_from_meta(info_hash: &str, meta: &TorrentMeta, source: &str
     }
 }
 
+/// Only unexpected transport/local failures count toward the watchdog error
+/// rate. Empty lookups (`NoPeers`), dead peers (`PeersFailed`), bad or oversized
+/// metadata are normal outcomes of sampling random DHT hashes and must not
+/// pause crawling for half of every window.
+pub fn is_watchdog_failure(error: &DhtError) -> bool {
+    matches!(error, DhtError::NotReady | DhtError::Timeout(_) | DhtError::Io(_))
+}
+
 fn priority_for_hash(hash: &[u8; 20]) -> f32 {
     let mut x = u64::from_le_bytes(hash[..8].try_into().expect("8 bytes"));
     x ^= x >> 33;
@@ -355,7 +363,9 @@ where
             }
             Err(error) => {
                 report.failed += 1;
-                window.failures += 1;
+                if is_watchdog_failure(&error) {
+                    window.failures += 1;
+                }
                 debug!(hash = %info_hash, %error, "crawler metadata fetch failed");
                 record_failure(&index, &info_hash, attempts, &error.to_string(), now, &config, &mut report)?;
             }
@@ -432,6 +442,8 @@ mod tests {
         /// Resolve hashes whose first byte is even; fail odd hashes.
         EvenOnly,
         AlwaysFail,
+        /// Fail with an unexpected local error (for watchdog tests).
+        AlwaysError,
         /// Delay until released (for restart/shutdown tests).
         Slow,
     }
@@ -458,6 +470,7 @@ mod tests {
                         }
                     }
                     TestMode::AlwaysFail => Err(DhtError::NoPeers),
+                    TestMode::AlwaysError => Err(DhtError::NotReady),
                     TestMode::Slow => {
                         tokio::time::sleep(Duration::from_secs(30)).await;
                         Err(DhtError::Timeout(Duration::from_secs(30)))
@@ -494,6 +507,18 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(condition(), "condition was not met before timeout");
+    }
+
+    #[test]
+    fn expected_dht_misses_do_not_count_as_watchdog_failures() {
+        use qntm_dht::DhtError;
+        assert!(!is_watchdog_failure(&DhtError::NoPeers));
+        assert!(!is_watchdog_failure(&DhtError::PeersFailed { tried: 2, last: "timed out".into() }));
+        assert!(!is_watchdog_failure(&DhtError::BadMetadata("bad".into())));
+        assert!(!is_watchdog_failure(&DhtError::TooLarge(20 << 20)));
+        assert!(is_watchdog_failure(&DhtError::NotReady));
+        assert!(is_watchdog_failure(&DhtError::Timeout(Duration::from_secs(75))));
+        assert!(is_watchdog_failure(&DhtError::Io(std::io::Error::other("down"))));
     }
 
     #[test]
@@ -604,7 +629,7 @@ mod tests {
         let index = Arc::new(QntmIndex::open(dir.path()).unwrap());
         let (tx, rx) = mpsc::channel(8);
         let sampler = Arc::new(TestSampler { rx: Mutex::new(Some(rx)) });
-        let fetcher = Arc::new(TestFetcher { mode: TestMode::AlwaysFail });
+        let fetcher = Arc::new(TestFetcher { mode: TestMode::AlwaysError });
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let mut config = test_config();
         config.max_attempts = 1;
