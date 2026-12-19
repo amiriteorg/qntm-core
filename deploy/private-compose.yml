@@ -24,6 +24,9 @@ services:
     environment:
       # Keep watchdog transitions, retention and crawler info logs visible in docker logs.
       RUST_LOG: info
+      # Bound glibc per-thread malloc arenas so RSS stays flat during long crawls.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     volumes:
       - /opt/qntm-core/data:/data
     command:
