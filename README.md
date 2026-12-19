@@ -4,7 +4,7 @@ The Rust core for QNTM — one engine that finds content across torrents, Usenet
 public-domain archives and IPFS/Nostr networks, understands it, and organizes it privately,
 without accounts.
 
-**Current status: Phase 0 complete; Phase 1 crawler loop, seen-set queue, retention decay and 2,000-name generated parser corpus in place (no live soak yet).** This repository is the new
+**Current status: Phase 0 complete; Phase 1 crawler loop, seen-set queue, retention decay and 2,000-name generated parser corpus in place. A 49 h private gentle soak on ultra and retention-on-copy passed duration/queue/watchdog/throughput/retention checks, but the flat-memory gate failed (RSS +166% from warm-up), so public cutover and `QNTM_CORE_URL` remain disabled.** This repository is the new
 `amiriteorg/qntm-core` workspace agreed in [ADR-0001](docs/decisions/0001-convergence-and-repo-layout.md).
 It is additive: `amiriteorg/quantum-stremio` keeps serving qntm.sh unchanged while the core is
 built out. QNTM is intended for all content categories — film/TV, anime, 18+ video (strictly
@@ -20,7 +20,7 @@ honestly in [docs/GAPS.md](docs/GAPS.md).
 | `qntm-parse` | Initial scene/P2P/anime/non-video release parser | 25 hand-checked seed cases + 2,000-name generated template corpus (`fixtures/corpus-v1.tsv`) + unit tests; human-reviewed real-world corpus still growing |
 | `qntm-match` | `Catalog` trait and deterministic candidate matcher with evidence/confidence | unit tests; TMDB/AniList adapters are a gap |
 | `qntm-index` | Tantivy full-text/file-name search + SQLite relations, schema v2 seen-set priority queue and retention decay (active → cold → forgotten), forward-only v1→v2 migration | round-trip, replacement, persistence, filter, queue/retry/aging, retention and migration tests |
-| `qntm-crawl` | Phase 1 crawler loop: bloom pre-check + SQLite seen-set queue, bounded BEP 9 fetches, exponential retry, watchdog throttle wiring, graceful shutdown/recovery, periodic retention and seeder re-check | deterministic offline tests with fake sampler/fetcher (resolve, retry, exhaustion, shutdown recovery) |
+| `qntm-crawl` | Phase 1 crawler loop: bloom pre-check + SQLite seen-set queue, bounded BEP 9 fetches, exponential retry, watchdog throttle wiring, graceful shutdown/recovery, periodic retention and seeder re-check | offline tests + 49 h private soak on ultra (8,421 releases / 655,230 files; 0 restarts, 0 watchdog pauses, queue capped at 1M); flat-memory gate open |
 | `qntm-api` | API v0: `/search`, `/streams/{type}/{id}` (explicit stub), `/torznab` caps/search, `/stats` (index + crawl counters), Stremio manifest/catalog/stream routes, `/{cfg}/...` variants | axum + tower tests against a real index; schema in [docs/openapi.json](docs/openapi.json) |
 | `qntm-cli` | `resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve` | offline pipeline test + ignored live spike test |
 
@@ -60,13 +60,14 @@ throughput and latency claims wait for the Phase 1/2 benchmarks listed in `docs/
 
 ## Phase 1 live smoke (measured 2026-12-16)
 
-A 20-second `--politeness gentle crawl` against the real DHT sampled 256 hashes, resolved and
-indexed 3 releases and exited cleanly (`failed=0`, 8 retry rows, 8 in-flight claims recovered on
-shutdown; `stats` showed schema v2 with `queued=245 indexed=3`). A private gentle-budget soak is
-now running on `ultra` (clean start `2026-12-17T03:19:26Z` after first-hour fixes); status, retention-on-copy results and
-remaining gates are tracked in [docs/soak-2026-12-16.md](docs/soak-2026-12-16.md). This is not yet
-a passed 24 h soak: watchdog byte-rate accounting, final memory/disk/yield numbers and public
-cutover remain pending — see `docs/GAPS.md`.
+A private gentle-budget soak ran on `ultra` from `2026-12-17T03:19:26Z` to the `2026-12-19`
+evaluation (**49 h 17 m**, commit `15dce1b`, `RestartCount 0`): 8,421 releases / 655,230 files /
+69.8 TB metadata indexed from 1,024,411 seen hashes, queue bounded at 1,000,000, zero watchdog
+Pause transitions, 405 MB data dir, and retention-on-copy passed (8,421 releases forgotten in
+the accelerated pass; SQLite FK/integrity clean). **One gate failed:** RSS grew from 125.9 MiB
+after warm-up to 335.5 MiB at 49 h (+166%), outside the ±10% flat-memory criterion, so public
+cutover and `QNTM_CORE_URL` remain disabled. Full numbers, gate checklist and retention output are
+in [docs/soak-2026-12-16.md](docs/soak-2026-12-16.md); remaining work is in `docs/GAPS.md`.
 
 ## Deployment
 
@@ -140,8 +141,9 @@ Engineering gate (Invincible kit):
 - **18+ strictly opt-in:** adult content is off by default in every frontend, behind explicit age
   confirmation; a leak into default results is treated as a release blocker.
 - **Rollout gates (ADR-0003):** crawler runs privately on `ultra`/`optimus` first; public
-  `45.136.213.61` opens only after a 24 h soak and one retention cycle pass. The crawler is not
-  enabled on qntm.sh and no soak has been run yet.
+  `45.136.213.61` opens only after a 24 h soak and one retention cycle pass. A 49 h soak and
+  retention-on-copy passed except flat memory (RSS +166% from warm-up); the crawler is not
+  enabled on qntm.sh and `QNTM_CORE_URL` remains off pending that blocker.
 - **Politeness is a budget:** ADR-0002 presets, ceilings and watchdog policy are enforced in code.
 - **Lean Rust:** no `unsafe`; dependencies are workspace-pinned; `Cargo.lock` is committed.
 - **Honesty:** every capability claim points at a test or measurement; gaps live in GAPS.md.

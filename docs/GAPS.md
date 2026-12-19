@@ -1,7 +1,6 @@
 # GAPS — honest status of qntm-core
 
-Updated 2026-12-16 (Phase 1 crawler loop/index schema v2/retention/2k corpus; offline only — no soak yet). Anything not listed as done here is not claimed in
-the README.
+Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public cutover blocked). Anything not listed as done here is not claimed in the README.
 
 ## Done and verified (Phase 0 + Phase 1 offline)
 
@@ -45,6 +44,17 @@ the README.
   generator `generate_corpus.py`) checked field-for-field in `tests/corpus_v1.rs`.
 - `qntm-match`: `Catalog` trait + deterministic `best_match` with evidence/confidence and tests.
 - `qntm-cli`: `resolve`, `search`, `stats`, `harvest`, `crawl`, `retention`, `serve`.
+- **Private live gentle soak + retention-on-copy (2026-12-17 → 2026-12-19, ultra):**
+  49 h 17 m continuous at `gentle` (commit `15dce1b`, `max_queue = 1,000,000`;
+  `StartedAt 2026-12-17T03:19:26.602Z`, `RestartCount 0`) indexed **8,421 releases /
+  655,230 files / 69.8 TB metadata** from **1,024,411 seen hashes** (57,039 attempts, 14.7%
+  attempt yield, ~161 releases/h / 12,551 files/h), queue grew 100,115 → capped at 1,000,000
+  with trimming active, zero watchdog throttle/Pause transitions, 405 MB data dir (248 → 405 MB
+  over 25 h), 334 MiB RSS at final. Retention on a consistent live copy passed: defaults
+  1/30/90 → 0 cold/0 forgotten (young data); accelerated 1e6/0/0 pass 1 marked 8,421 cold,
+  pass 2 (>3 s later) forgot 8,421, Tantivy docs 0, SQLite `foreign_key_check` empty,
+  `integrity_check` ok, 0 orphan files/routes. Full numbers in
+  [docs/soak-2026-12-16.md](soak-2026-12-16.md).
 - **BEP 9 → index spike (live, measured 2026-12-16 on this machine):**
   `cargo run -q -p qntm-cli -- --data-dir <tmp> resolve 08ada5a7a6183aae1e09d831df6748d566095a10 --timeout-secs 60`
   resolved Sintel (Blender Foundation, CC-BY) through the real Mainline DHT: 62 peers, 11 files,
@@ -56,16 +66,14 @@ the README.
 
 ## Not done (Phase 1+ / gaps)
 
-- **Live crawl soak:** a 20-second gentle live smoke on 2026-12-16 sampled 256 hashes from the
-  real Mainline DHT and resolved/indexed 3 releases (`discovered=256 resolved=3 failed=0
-  retries=8`, 8 in-flight claims recovered on shutdown; `seen=256 queued=245 retry=8 indexed=3`,
-  schema v2), including `Mystic.Pizza.1988.1080p.BluRay.x264.DTS-FGT` and a 174-peer archive.
-  The private soak service is deployed on `ultra` per [docs/operations.md](operations.md) and
-  clean soak at `2026-12-17T03:19:26Z` at gentle budget (earlier runs used to find/fix queue-bound, event-loop and watchdog-window issues), loopback-only `/stats`; the in-progress
-  log and a retention-on-copy run are in [docs/soak-2026-12-16.md](soak-2026-12-16.md). Final 24 h
-  counters and memory/disk measurements are still required before the ADR-0003 gates pass;
-  optimus is not deployed because SSH public-key auth is currently rejected. The crawler is not
-  enabled on qntm.sh.
+- **Flat-memory soak gate (blocker for public cutover):** the 49 h soak met duration, restart,
+  watchdog, queue-bound, throughput, disk and retention gates, but RSS was **not flat ±10%
+  after warm-up**: 125.9 MiB at `2026-12-17T07:21Z` → 228 MiB at 24.3 h (+81%) → 335.5 MiB at
+  49.3 h (+166%). Growth loosely tracks index growth (1,094 → 8,421 releases, 61.6k → 655k
+  files) and queue activity, but no RSS profiling or bounded-cache fix exists yet. Public
+  cutover and quantum-stremio `QNTM_CORE_URL` wiring are withheld until memory is profiled/bounded
+  or ADR-0003 is explicitly revised by the operator. `optimus` also remains unreachable by SSH
+  key. The crawler is not enabled on qntm.sh.
 - **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl` and
   counts only unexpected local/transport failures, not expected random-hash misses; metadata
   bytes received are not yet metered into the watchdog window (the `MetadataFetcher` seam does
@@ -76,10 +84,10 @@ the README.
   lowest-priority/oldest unclaimed rows above `max_queue`; seeder hotness and explicit requeue
   boosts are not yet inputs to priority (seeder re-check uses staleness order).
 - **Retention scheduling in production:** `retention` CLI and crawler maintenance cadence are
-  tested offline; no nightly job/cron or backup rotation is deployed yet. A retention cycle was
-  exercised on a copy (see `docs/soak-2026-12-16.md`); the live soak index has not yet run its
-  first-day production retention call. Cold releases are removed from Tantivy search but kept in
-  SQLite until forgotten.
+  tested offline; no nightly job/cron or backup rotation is deployed yet. Retention was exercised
+  on a copy of the 49 h live index on 2026-12-19 (see `docs/soak-2026-12-16.md`); the live index
+  itself has not yet run a scheduled production retention call. Cold releases are removed from
+  Tantivy search but kept in SQLite until forgotten.
 - **Parser corpus review:** the 2,000-name fixture is generated from reviewed grammar templates,
   not scraped/curated real-world names from the open web; it broadens regression coverage but
   does not replace a human-reviewed real release corpus (target still ≥ 2,000 reviewed names).
@@ -112,8 +120,9 @@ the README.
 ## Known risks / unverified
 
 - Live DHT tests in `qntm-dht/tests/live.rs` and the live spike are ignored by default (need
-  internet/UDP); only the Sintel live run and the 20-second crawl smoke above were measured. No
-  multi-hour stability, memory or disk-growth measurement exists yet.
+  internet/UDP). A 49 h private soak now has measured throughput/disk/queue/watchdog behavior,
+  but memory grew +166% from warm-up to 335.5 MiB; root cause/profiling is still open and blocks
+  public cutover.
 - `qntm-index` search `total` with `min_seeders` counts filtered hits in the top window rather than
   a full count query; exact total for that filter is not yet guaranteed.
 - No `unsafe` is present; dependency licenses are tracked through lockfile/Cargo metadata, but a

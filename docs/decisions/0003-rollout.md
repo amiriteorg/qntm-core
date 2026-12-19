@@ -73,10 +73,18 @@ Consequences and risks:
 
 Verification / rollback checks:
 
-- Phase 1 status: the crawler loop, seen-set priority queue, retention decay (active → cold →
-  forgotten) and CLI `crawl` command exist and are offline-tested. A private gentle-budget soak
-  is running on `ultra` since `2026-12-17T03:19:26Z` (after discarded fix rounds incl. watchdog error-rate classification) with loopback-only `/stats` and `RUST_LOG=info`; a retention
-  cycle was exercised on a copy of real data. The 24 h soak is not complete, `optimus` is not yet
-  reachable by SSH key, and the crawler is not enabled on any public instance. The in-progress
-  record is [docs/soak-2026-12-16.md](../soak-2026-12-16.md); final soak/retention results must be
-  recorded there before any public cutover. See `docs/GAPS.md` for status.
+- Phase 1 soak result (evaluated `2026-12-19T04:36:56Z`): the gentle soak on `ultra` ran
+  **49 h 17 m** from `2026-12-17T03:19:26Z` (`15dce1b`, `RestartCount 0`), indexed **8,421
+  releases / 655,230 files** from **1,024,411 seen hashes** (14.7% attempt yield, ~161
+  releases/h), held the queue at the **1,000,000** cap with trimming active (100,115 → 1,000,000),
+  recorded **zero watchdog throttle/Pause transitions**, and grew the data dir to 405 MB (248 →
+  405 MB over 25 h). Retention on a consistent live copy passed both defaults (1/30/90: 0
+  cold/0 forgotten on 2-day-old data) and accelerated passes (1e6/0/0: pass 1 marked 8,421 cold,
+  pass 2 >3 s later forgot 8,421, Tantivy docs 0); SQLite `foreign_key_check` returned no rows,
+  `integrity_check` ok, 0 orphan files/routes. **The flat-memory gate FAILED:** RSS was 125.9 MiB
+  after warm-up (`07:21Z` Dec 17), 228 MiB at 24.3 h (+81%) and 335.5 MiB at 49.3 h (+166%;
+  `docker stats` 334 MiB). Because ADR-0003 requires flat memory ±10%, the **overall gates are
+  NOT passed**: public cutover and `QNTM_CORE_URL` in quantum-stremio were not enabled. RSS must
+  be profiled/bounded (or this gate explicitly revised by the operator) before retrying cutover.
+  `optimus` remains unreachable by SSH key (second vantage unavailable). Full record:
+  [docs/soak-2026-12-16.md](../soak-2026-12-16.md); status in `docs/GAPS.md`.
