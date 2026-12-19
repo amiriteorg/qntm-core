@@ -4,7 +4,7 @@ The Rust core for QNTM — one engine that finds content across torrents, Usenet
 public-domain archives and IPFS/Nostr networks, understands it, and organizes it privately,
 without accounts.
 
-**Current status: Phase 0 complete; Phase 1 crawler loop, seen-set queue, retention decay and 2,000-name generated parser corpus in place. A 49 h private gentle soak on ultra and retention-on-copy passed duration/queue/watchdog/throughput/retention checks, but the flat-memory gate failed (RSS +166% from warm-up), so public cutover and `QNTM_CORE_URL` remain disabled.** This repository is the new
+**Current status: Phase 0 complete; Phase 1 crawler loop, seen-set queue, retention decay and 2,000-name generated parser corpus in place. A 49 h private gentle soak on ultra and retention-on-copy passed duration/queue/watchdog/throughput/retention checks, but the flat-memory gate failed (RSS +166% from warm-up) due to glibc per-thread malloc arenas; PR #4 caps arenas and a new 24 h memory re-soak is running from `2026-12-19T04:49:19Z`, so public cutover and `QNTM_CORE_URL` remain disabled until it passes.** This repository is the new
 `amiriteorg/qntm-core` workspace agreed in [ADR-0001](docs/decisions/0001-convergence-and-repo-layout.md).
 It is additive: `amiriteorg/quantum-stremio` keeps serving qntm.sh unchanged while the core is
 built out. QNTM is intended for all content categories — film/TV, anime, 18+ video (strictly
@@ -66,8 +66,11 @@ evaluation (**49 h 17 m**, commit `15dce1b`, `RestartCount 0`): 8,421 releases /
 Pause transitions, 405 MB data dir, and retention-on-copy passed (8,421 releases forgotten in
 the accelerated pass; SQLite FK/integrity clean). **One gate failed:** RSS grew from 125.9 MiB
 after warm-up to 335.5 MiB at 49 h (+166%), outside the ±10% flat-memory criterion, so public
-cutover and `QNTM_CORE_URL` remain disabled. Full numbers, gate checklist and retention output are
-in [docs/soak-2026-12-16.md](docs/soak-2026-12-16.md); remaining work is in `docs/GAPS.md`.
+cutover and `QNTM_CORE_URL` remain disabled. Root cause was glibc per-thread malloc arenas
+(~30 arenas / 272 MiB anonymous RSS across 40 threads), fixed in PR #4 with
+`MALLOC_ARENA_MAX=2`; the rebuilt image restarted a fresh 24 h re-soak at `2026-12-19T04:49:19Z`
+(initial RSS 12.93 MiB, data preserved). Full numbers, gate checklist and retention output are in
+[docs/soak-2026-12-16.md](docs/soak-2026-12-16.md); remaining work is in `docs/GAPS.md`.
 
 ## Deployment
 

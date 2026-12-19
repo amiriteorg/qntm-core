@@ -86,5 +86,10 @@ Verification / rollback checks:
   `docker stats` 334 MiB). Because ADR-0003 requires flat memory ±10%, the **overall gates are
   NOT passed**: public cutover and `QNTM_CORE_URL` in quantum-stremio were not enabled. RSS must
   be profiled/bounded (or this gate explicitly revised by the operator) before retrying cutover.
-  `optimus` remains unreachable by SSH key (second vantage unavailable). Full record:
+  `optimus` remains unreachable by SSH key (second vantage unavailable). **Update
+  2026-12-19:** root cause was glibc per-thread malloc arenas (~30 arenas / 272 MiB anonymous RSS
+  across 40 threads), fixed in PR #4 (`8f693cb`: `MALLOC_ARENA_MAX=2`,
+  `MALLOC_TRIM_THRESHOLD_=131072`). The rebuilt image restarted a fresh 24 h re-soak at
+  `2026-12-19T04:49:19Z` with the data preserved (initial RSS 12.93 MiB); gates remain not
+  passed and cutover/QNTM_CORE_URL remain disabled until that re-soak passes. Full record:
   [docs/soak-2026-12-16.md](../soak-2026-12-16.md); status in `docs/GAPS.md`.

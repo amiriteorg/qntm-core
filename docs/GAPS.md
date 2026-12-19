@@ -71,9 +71,13 @@ Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public
   after warm-up**: 125.9 MiB at `2026-12-17T07:21Z` → 228 MiB at 24.3 h (+81%) → 335.5 MiB at
   49.3 h (+166%). Growth loosely tracks index growth (1,094 → 8,421 releases, 61.6k → 655k
   files) and queue activity, but no RSS profiling or bounded-cache fix exists yet. Public
-  cutover and quantum-stremio `QNTM_CORE_URL` wiring are withheld until memory is profiled/bounded
-  or ADR-0003 is explicitly revised by the operator. `optimus` also remains unreachable by SSH
-  key. The crawler is not enabled on qntm.sh.
+  cutover and quantum-stremio `QNTM_CORE_URL` wiring are withheld until a new 24 h soak passes.
+  **Update 2026-12-19:** root cause identified as glibc per-thread malloc arenas (~30 arenas /
+  272 MiB `RssAnon` across 40 threads); fix PR #4 (`8f693cb`) caps `MALLOC_ARENA_MAX=2` +
+  `MALLOC_TRIM_THRESHOLD_=131072`. Fixed image smoke: 13.9 → 22.0 MiB RSS over 40 s on the 8 k
+  data copy. New 24 h re-soak started `2026-12-19T04:49:19Z` (initial RSS 12.93 MiB, data
+  preserved); review due `2026-12-20T04:49:19Z`. `optimus` remains unreachable by SSH key. The
+  crawler is not enabled on qntm.sh and `QNTM_CORE_URL` remains off.
 - **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl` and
   counts only unexpected local/transport failures, not expected random-hash misses; metadata
   bytes received are not yet metered into the watchdog window (the `MetadataFetcher` seam does
