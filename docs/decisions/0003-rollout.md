@@ -91,5 +91,12 @@ Verification / rollback checks:
   across 40 threads), fixed in PR #4 (`8f693cb`: `MALLOC_ARENA_MAX=2`,
   `MALLOC_TRIM_THRESHOLD_=131072`). The rebuilt image restarted a fresh 24 h re-soak at
   `2026-12-19T04:49:19Z` with the data preserved (initial RSS 12.93 MiB); gates remain not
-  passed and cutover/QNTM_CORE_URL remain disabled until that re-soak passes. Full record:
+  passed and cutover/QNTM_CORE_URL remain disabled until that re-soak passes. **Re-soak outcome
+  (evaluated `2026-12-20T05:30Z`):** 24 h 41 m, `RestartCount 0`, queue capped at 1,000,000
+  (12,157 releases / 900,804 files / 115.1 TB), zero watchdog throttle/Pause lines, 496 MB data
+  dir; RSS **12.97 → 63.48 MiB** (62.58 MiB live; prior window 335.5 MiB). The arena fix removed
+  the ~30-arena pattern and cut RSS ~5x, but the new window has only two sample rows (cold start
+  and 24.7 h), so **flat ±10% after warm-up is NOT VERIFIED**; overall gates remain **NOT
+  PASSED** and public cutover plus `QNTM_CORE_URL` wiring remain withheld. A fresh sampled 24 h
+  soak is required. Full record:
   [docs/soak-2026-12-16.md](../soak-2026-12-16.md); status in `docs/GAPS.md`.
