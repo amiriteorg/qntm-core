@@ -19,6 +19,7 @@ use axum::{Json, Router};
 use qntm_dht::politeness::PolitenessBudget;
 use qntm_dht::{Dht, DhtStatus};
 use qntm_index::{CrawlStats, IndexStats, QntmIndex, SearchHit, SearchQuery, SearchResults};
+use qntm_undernet::{WebIndex, WebSearchQuery, WebSearchResults};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::warn;
@@ -75,6 +76,8 @@ pub struct ApiState {
     pub dht_status: Option<DhtStatus>,
     /// Live DHT client; when present `/stats` reads its status on each request.
     pub dht: Option<Arc<Dht>>,
+    /// Optional Undernet deep-web index (attached by `qntm serve` / `qntm und,ernet`).
+    pub web: Option<Arc<WebIndex>>,
     pub politeness: PolitenessBudget,
 }
 
@@ -85,6 +88,7 @@ impl ApiState {
             streams: Arc::new(EmptyStreamResolver),
             dht_status: None,
             dht: None,
+            web: None,
             politeness: PolitenessBudget::gentle(),
         }
     }
@@ -109,6 +113,12 @@ impl ApiState {
         self.politeness = politeness;
         self
     }
+
+    /// Attach the Undernet web index so `/undernet/*` and `/quantum/search` can query it.
+    pub fn with_web(mut self, web: Arc<WebIndex>) -> Self {
+        self.web = Some(web);
+        self
+    }
 }
 
 /// Serve the v0 router on a bound listener (used by `qntm serve`).
@@ -120,6 +130,10 @@ pub fn router(state: ApiState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/search", get(search))
+        .route("/quantum/search", get(quantum_search))
+        .route("/undernet/search", get(undernet_search))
+        .route("/undernet/stats", get(undernet_stats))
+        .route("/undernet/sources", get(undernet_sources))
         .route("/streams/{media_type}/{id}", get(streams_new))
         .route("/torznab", get(torznab))
         .route("/stats", get(stats))
@@ -172,6 +186,117 @@ struct SearchResponse {
 impl SearchResponse {
     fn from_results(query: &SearchQuery, results: SearchResults) -> Self {
         Self { query: query.text.clone(), total: results.total, took_ms: results.took_ms, hits: results.hits }
+    }
+}
+
+fn query_param(params: &HashMap<String, String>, key: &str) -> Option<String> {
+    params.get(key).map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
+}
+
+fn parse_limit_offset(params: &HashMap<String, String>) -> (usize, usize) {
+    let limit = params.get("limit").and_then(|value| value.parse().ok()).unwrap_or(20);
+    let offset = params.get("offset").and_then(|value| value.parse().ok()).unwrap_or(0);
+    (limit, offset)
+}
+
+/// Unified Quantum search: torrents from the own index plus Undernet deep-web pages.
+async fn quantum_search(State(state): State<ApiState>, Query(params): Query<HashMap<String, String>>) -> Response {
+    let text = params.get("q").cloned().unwrap_or_default();
+    let (limit, offset) = parse_limit_offset(&params);
+    let torrent_query = SearchQuery {
+        text: text.clone(),
+        kind: query_param(&params, "kind"),
+        resolution: query_param(&params, "resolution"),
+        group: query_param(&params, "group"),
+        min_seeders: query_param(&params, "min_seeders").and_then(|value| value.parse().ok()),
+        limit,
+        offset,
+    };
+    let torrents = match state.index.search(&torrent_query) {
+        Ok(results) => results,
+        Err(error) => {
+            warn!(%error, "quantum search failed");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "search failed");
+        }
+    };
+    let web = match state.web.as_ref() {
+        Some(web) => {
+            let web_query = WebSearchQuery {
+                text: text.clone(),
+                kind: query_param(&params, "web_kind"),
+                source: query_param(&params, "source"),
+                tag: query_param(&params, "tag"),
+                lang: query_param(&params, "lang"),
+                domain: query_param(&params, "domain"),
+                limit,
+                offset,
+            };
+            match web.search(&web_query) {
+                Ok(results) => results,
+                Err(error) => {
+                    warn!(%error, "undernet search failed");
+                    WebSearchResults { hits: Vec::new(), total: 0, took_ms: 0.0 }
+                }
+            }
+        }
+        None => WebSearchResults { hits: Vec::new(), total: 0, took_ms: 0.0 },
+    };
+    Json(json!({ "query": text, "torrents": torrents, "web": web })).into_response()
+}
+
+async fn undernet_search(State(state): State<ApiState>, Query(params): Query<HashMap<String, String>>) -> Response {
+    let Some(web) = state.web.as_ref() else {
+        return json_error(StatusCode::NOT_FOUND, "Undernet index is not attached");
+    };
+    let (limit, offset) = parse_limit_offset(&params);
+    let query = WebSearchQuery {
+        text: params.get("q").cloned().unwrap_or_default(),
+        kind: query_param(&params, "kind"),
+        source: query_param(&params, "source"),
+        tag: query_param(&params, "tag"),
+        lang: query_param(&params, "lang"),
+        domain: query_param(&params, "domain"),
+        limit,
+        offset,
+    };
+    match web.search(&query) {
+        Ok(results) => Json(json!({
+            "query": query.text,
+            "total": results.total,
+            "took_ms": results.took_ms,
+            "hits": results.hits,
+        }))
+        .into_response(),
+        Err(error) => {
+            warn!(%error, "undernet search failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "undernet search failed")
+        }
+    }
+}
+
+async fn undernet_stats(State(state): State<ApiState>) -> Response {
+    let Some(web) = state.web.as_ref() else {
+        return json_error(StatusCode::NOT_FOUND, "Undernet index is not attached");
+    };
+    match web.stats() {
+        Ok(stats) => Json(json!({ "version": env!("CARGO_PKG_VERSION"), "undernet": stats })).into_response(),
+        Err(error) => {
+            warn!(%error, "undernet stats failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "undernet stats failed")
+        }
+    }
+}
+
+async fn undernet_sources(State(state): State<ApiState>) -> Response {
+    let Some(web) = state.web.as_ref() else {
+        return json_error(StatusCode::NOT_FOUND, "Undernet index is not attached");
+    };
+    match web.list_sources() {
+        Ok(sources) => Json(json!({ "sources": sources })).into_response(),
+        Err(error) => {
+            warn!(%error, "undernet sources failed");
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "undernet sources failed")
+        }
     }
 }
 
@@ -498,6 +623,95 @@ mod tests {
         assert_eq!(body["index"]["torrents"], 1);
         assert_eq!(body["crawl"]["indexed"], 1);
         assert_eq!(body["politeness"]["max_packets_per_sec"], 20);
+    }
+
+    #[tokio::test]
+    async fn undernet_and_unified_quantum_search_routes_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Arc::new(QntmIndex::open(dir.path()).unwrap());
+        index
+            .upsert_torrent(&qntm_index::TorrentInput {
+                info_hash: "08ada5a7a6183aae1e09d831df6748d566095a10".into(),
+                name: "Sintel".into(),
+                files: vec![qntm_index::IndexFile { path: "Sintel.mkv".into(), size: 100_000_000 }],
+                total_size: 100_000_000,
+                piece_length: Some(1 << 20),
+                private: false,
+                peers: Some(12),
+                source: "dht".into(),
+                seen_at: 1_800_000_000,
+            })
+            .unwrap();
+        let web = Arc::new(qntm_undernet::WebIndex::open(dir.path()).unwrap());
+        let catalog = qntm_undernet::Catalog::parse(
+            r#"{"schema":"qntm-undernet-catalog/v1","sources":[{"id":"wiki","name":"Fan Wiki","home":"https://wiki.example/","kind":"wiki","tags":["zines","fan-wiki"],"lang":"en"}]}"#,
+        )
+        .unwrap();
+        web.sync_sources(&catalog, 1).unwrap();
+        web.upsert_page(&qntm_undernet::WebPage {
+            url: "https://wiki.example/wiki/zines".into(),
+            final_url: "https://wiki.example/wiki/zines".into(),
+            source_id: "wiki".into(),
+            title: "Zine Archive".into(),
+            description: Some("A fan wiki about zines".into()),
+            text: "Zines are small circulation self-published works catalogued by fans.".into(),
+            headings: vec!["Zine Archive".into()],
+            tags: vec!["fan-wiki".into(), "zines".into()],
+            kind: "wiki".into(),
+            lang: Some("en".into()),
+            domain: "wiki.example".into(),
+            published_at: None,
+            fetched_at: 1,
+            http_status: 200,
+            word_count: 10,
+            content_hash: "h".into(),
+        })
+        .unwrap();
+        let state = ApiState::new(index).with_web(web);
+        let app = router(state);
+
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/undernet/search?q=zines&kind=wiki&tag=zines")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["hits"][0]["title"], "Zine Archive");
+        assert_eq!(body["hits"][0]["kind"], "wiki");
+
+        let stats = app
+            .clone()
+            .oneshot(axum::http::Request::builder().uri("/undernet/stats").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let stats: Value = serde_json::from_str(&body_text(stats).await).unwrap();
+        assert_eq!(stats["undernet"]["pages"], 1);
+        assert_eq!(stats["undernet"]["sources"], 1);
+
+        let sources = app
+            .clone()
+            .oneshot(axum::http::Request::builder().uri("/undernet/sources").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let sources: Value = serde_json::from_str(&body_text(sources).await).unwrap();
+        assert_eq!(sources["sources"][0]["id"], "wiki");
+
+        let unified = app
+            .oneshot(axum::http::Request::builder().uri("/quantum/search?q=zines").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unified.status(), StatusCode::OK);
+        let unified: Value = serde_json::from_str(&body_text(unified).await).unwrap();
+        assert_eq!(unified["web"]["total"], 1);
+        assert_eq!(unified["web"]["hits"][0]["url"], "https://wiki.example/wiki/zines");
+        assert!(unified["torrents"]["hits"].is_array());
     }
 
     #[tokio::test]

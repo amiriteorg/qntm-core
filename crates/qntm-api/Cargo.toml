@@ -12,6 +12,7 @@ repository.workspace = true
 axum.workspace = true
 qntm-dht.workspace = true
 qntm-index.workspace = true
+qntm-undernet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

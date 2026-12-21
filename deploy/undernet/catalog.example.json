@@ -1,0 +1,61 @@
+{
+  "schema": "qntm-undernet-catalog/v1",
+  "sources": [
+    {
+      "id": "textfiles",
+      "name": "textfiles.com",
+      "home": "https://textfiles.com/",
+      "kind": "archive",
+      "tags": ["bbs", "zines", "archive"],
+      "lang": "en",
+      "max_depth": 2,
+      "max_pages": 100,
+      "notes": "Jason Scott's archive of BBS-era text files, zines and documents. Review robots.txt before running."
+    },
+    {
+      "id": "fanlore",
+      "name": "Fanlore",
+      "home": "https://fanlore.org/",
+      "kind": "wiki",
+      "tags": ["fan-wiki", "fandom"],
+      "lang": "en",
+      "max_depth": 2,
+      "max_pages": 200,
+      "notes": "Community fan-wiki about fanworks, zines and fandom history."
+    },
+    {
+      "id": "lists-gnu",
+      "name": "GNU mailing-list archives",
+      "home": "https://lists.gnu.org/",
+      "kind": "mailing-list",
+      "tags": ["mailing-list", "free-software", "archive"],
+      "lang": "en",
+      "max_depth": 2,
+      "max_pages": 100,
+      "notes": "Public mailing-list archives; useful for focused deep-web search examples."
+    },
+    {
+      "id": "archive-zines",
+      "name": "Internet Archive — Zines",
+      "home": "https://archive.org/details/zines",
+      "kind": "archive",
+      "tags": ["zines", "public-domain", "archive"],
+      "lang": "en",
+      "include": ["^https://archive\\.org/details/"],
+      "max_depth": 1,
+      "max_pages": 100,
+      "notes": "Curated zine collection on the Internet Archive; scope limited to details pages."
+    },
+    {
+      "id": "rpgnet-forum",
+      "name": "RPGnet Forums",
+      "home": "https://forum.rpg.net/",
+      "kind": "forum",
+      "tags": ["forum", "rpg", "community"],
+      "lang": "en",
+      "max_depth": 2,
+      "max_pages": 100,
+      "notes": "Long-running tabletop RPG discussion forum; operator must confirm robots.txt and site terms."
+    }
+  ]
+}

@@ -1,12 +1,12 @@
 # GAPS — honest status of qntm-core
 
-Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public cutover blocked). Anything not listed as done here is not claimed in the README.
+Updated 2026-12-21 (Phase 1 24 h memory re-soak evaluated; flat-memory gate not verified because only two samples were captured, public cutover blocked; Undernet MVP implemented and tested offline). Anything not listed as done here is not claimed in the README.
 
 ## Done and verified (Phase 0 + Phase 1 offline)
 
 - ADR-0001 (convergence, repo layout, omnid reuse via pinned git crates), ADR-0002 (politeness
-  budget + watchdog policy) and ADR-0003 (private soak/retention rollout gates) in
-  `docs/decisions/`.
+  budget + watchdog policy), ADR-0003 (private soak/retention rollout gates) and ADR-0004
+  (Undernet scope, catalog, Tor, extraction, index and guardrails) in `docs/decisions/`.
 - Phase 0 audit of the quantum-stremio data flow in `docs/audit.md`.
 - API v0 schema in `docs/openapi.json` (including `x-mcp-tools` reference and `/stats` crawl/index
   counters) and MCP v0 tool contract in `docs/mcp-tools.json` (`search`, `best_release`,
@@ -33,11 +33,24 @@ Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public
   running during long fetches. Deterministic offline tests cover resolve/index/retry, exhausted
   failure, shutdown recovery, queue trimming, watchdog throttle and throttle math. CLI
   `crawl --seconds N` and `retention` wrap it.
+- `qntm-undernet` (The Undernet MVP, tested offline): curated catalog schema
+  `qntm-undernet-catalog/v1` with validation/canonical URLs/host-scoped include/exclude regexes
+  and `.onion` + `tor: true` checks; robots.txt parser (specific/`*` groups, longest match,
+  Allow ties, `Crawl-delay`, fail-closed) and per-host pacing; direct/Tor SOCKS5h `HttpFetcher`
+  with bounded time/size, private/loopback/CGNAT/mapped-IP blocking, redirect checks and explicit
+  `TorRequired` failures; bounded HTML/RSS/Atom/plain-text extraction (article/main/body text ≤
+  120k chars, headings/tags/links caps, script/nav/footer stripping, thin-page skip); resumable
+  SQLite frontier + sources/pages (`undernet.sqlite` v1) + Tantivy BM25 search
+  (`undernet-tantivy-v1/`) with kind/source/tag/lang/domain facets and snippets; fake-fetcher
+  crawl tests (scope, robots, depth, feeds, Tor routing, retries, thin pages) and local HTTP
+  fetch/size-cap test; API `/quantum/search`, `/undernet/search|stats|sources` and CLI
+  `undernet crawl|search|stats|sources`; example catalog `deploy/undernet/catalog.example.json`.
+  Live external crawling and live Tor SOCKS fetching are not yet run.
 - `qntm-api`: `/search`, `/stats` (index stats, crawl counters, DHT status, politeness budget),
   `/torznab?t=caps|search`, `/manifest.json`, Stremio catalog and stream routes (with
-  `/{cfg}/...` variants), plus `/health`; tests use the real index via tower `oneshot`. Stream
-  resolution is an explicit Phase 0 stub (`EmptyStreamResolver` + response header
-  `x-qntm-stage: phase0-stub`).
+  `/{cfg}/...` variants), plus `/health`, `/quantum/search` and `/undernet/search|stats|sources`;
+  tests use the real index via tower `oneshot`. Stream resolution is an explicit Phase 0 stub
+  (`EmptyStreamResolver` + response header `x-qntm-stage: phase0-stub`).
 - `qntm-parse`: first Rust parser (scene/P2P/anime/non-video classification, languages,
   HDR/audio/codec/group/season/episode) with 25 hand-checked corpus cases, 6 unit tests and a
   committed 2,000-name generated grammar-template corpus (`tests/fixtures/corpus-v1.tsv`,
@@ -76,8 +89,15 @@ Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public
   272 MiB `RssAnon` across 40 threads); fix PR #4 (`8f693cb`) caps `MALLOC_ARENA_MAX=2` +
   `MALLOC_TRIM_THRESHOLD_=131072`. Fixed image smoke: 13.9 → 22.0 MiB RSS over 40 s on the 8 k
   data copy. New 24 h re-soak started `2026-12-19T04:49:19Z` (initial RSS 12.93 MiB, data
-  preserved); review due `2026-12-20T04:49:19Z`. `optimus` remains unreachable by SSH key. The
-  crawler is not enabled on qntm.sh and `QNTM_CORE_URL` remains off.
+  preserved). **Update 2026-12-21 (re-soak evaluated `2026-12-20T05:30Z`):** duration 24 h 41 m,
+  `RestartCount 0`, queue capped at 1,000,000, zero watchdog Pause, 12,157 releases / 900,804
+  files / 115.1 TB, 496 MB data dir; RSS 12.97 → 63.48 MiB (62.58 MiB live; prior window 335.5
+  MiB at 49 h). The ~30-arena pattern is gone and steady RSS is ~5x lower, but the sampler
+  captured only two new-window rows (cold start and 24.7 h), so ±10% flatness after warm-up is
+  **NOT VERIFIED** and the gate remains not passed. First-window retention-on-copy + SQLite FK
+  check passed; not repeated on re-soak data because only container malloc env changed.
+  `optimus` remains unreachable by SSH key. The crawler is not enabled on qntm.sh and
+  `QNTM_CORE_URL` remains off; a fresh sampled 24 h soak is required.
 - **Watchdog byte-rate accounting:** attempts/error-rate throttling is wired in `qntm-crawl` and
   counts only unexpected local/transport failures, not expected random-hash misses; metadata
   bytes received are not yet metered into the watchdog window (the `MetadataFetcher` seam does
@@ -117,6 +137,15 @@ Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public
   availability layer, Trakt/Kodi import/export — not started.
 - **Phase 5 verticals:** books/public domain, music, IPFS/Nostr content, live/radio — not started;
   only the DHT acquisition path exists.
+- **Undernet live verification & gaps:** no live crawl of the example catalog has been run
+  (review each site's robots.txt/terms and disk budget first); no live Tor SOCKS5h fetch has been
+  exercised (unit tests cover `TorRequired` enforcement and proxy-scheme validation; onion routing
+  needs an operator-provided Tor proxy); no scheduled/incremental recrawl or change detection yet
+  (re-running `undernet crawl` refreshes pages); no cross-source duplicate detection; no
+  JavaScript rendering (static HTML/RSS/Atom/plain text only); no community curation editor/UI
+  or catalog signing (catalogs are reviewed JSON files); search/API routes are unauthenticated
+  operator endpoints like the rest of qntm-api; the pre-flight DNS private-address guard is
+  best-effort against rebinding; no large-scale crawl throughput/memory benchmark.
 - **HTTP acquisition fetchers / omnid gateway reuse:** no Torznab/Newznab/tracker RSS/IPFS/IA
   fetcher crate in qntm-core yet; omnid's gateway/address parser is not wired in yet.
 - **Android/desktop/Kodi frontends:** not started.
@@ -124,9 +153,11 @@ Updated 2026-12-19 (Phase 1 live soak evaluated; flat-memory gate failed, public
 ## Known risks / unverified
 
 - Live DHT tests in `qntm-dht/tests/live.rs` and the live spike are ignored by default (need
-  internet/UDP). A 49 h private soak now has measured throughput/disk/queue/watchdog behavior,
-  but memory grew +166% from warm-up to 335.5 MiB; root cause/profiling is still open and blocks
-  public cutover.
+  internet/UDP). A 49 h private soak has measured throughput/disk/queue/watchdog behavior and
+  retention; its memory grew +166% from warm-up to 335.5 MiB (glibc arena root cause fixed in PR
+  #4). The 24 h arena-cap re-soak reached 63.5 MiB at 24.7 h (from 12.97 MiB at start), but with
+  only two sampler rows the ±10% flat-memory-after-warm-up gate is not verified and public
+  cutover remains blocked pending a fresh sampled soak.
 - `qntm-index` search `total` with `min_seeders` counts filtered hits in the top window rather than
   a full count query; exact total for that filter is not yet guaranteed.
 - No `unsafe` is present; dependency licenses are tracked through lockfile/Cargo metadata, but a

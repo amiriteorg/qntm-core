@@ -3,7 +3,7 @@
   "info": {
     "title": "QNTM Core API",
     "version": "0.1.0",
-    "description": "Phase 0 v0 HTTP surface for qntm-core. Stream resolution is an explicit stub in this phase; search, Torznab search/caps, stats and the Stremio search catalog are backed by the qntm-index. MCP tool contract v0 is committed in docs/mcp-tools.json (tools: search, best_release, resolve_streams, play); the MCP server itself is Phase 3."
+    "description": "qntm-core HTTP API v0: own-index and Torznab search, Stats, Stremio search catalog and an explicit Phase 0 stream stub, plus the Undernet deep-web search index (`/quantum/search`, `/undernet/search`, `/undernet/stats`, `/undernet/sources`). MCP tool contract v0 is committed in docs/mcp-tools.json (tools: search, best_release, resolve_streams, play); the MCP server itself is Phase 3."
   },
   "servers": [
     {
@@ -505,6 +505,621 @@
           },
           "400": {
             "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/quantum/search": {
+      "get": {
+        "summary": "Unified Quantum search: torrents + Undernet web pages",
+        "description": "Searches the torrent own-index and the Undernet deep-web index in one request. Empty `web` results are returned when no Undernet index is attached.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Query text"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "series",
+                "anime",
+                "music",
+                "book",
+                "software",
+                "other"
+              ]
+            },
+            "description": "Torrent kind"
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Torrent resolution"
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Torrent release group"
+          },
+          {
+            "name": "min_seeders",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Minimum torrent seeders"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Result limit for both result sets"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Result offset for both result sets"
+          },
+          {
+            "name": "web_kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "forum",
+                "wiki",
+                "zine",
+                "archive",
+                "mailing-list",
+                "blog",
+                "other"
+              ]
+            },
+            "description": "Undernet page kind"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Undernet curated source id"
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Undernet tag"
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Undernet language code"
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Undernet domain"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Combined search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "torrents": {
+                      "$ref": "#/components/schemas/SearchResponse"
+                    },
+                    "web": {
+                      "type": "object",
+                      "properties": {
+                        "hits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "source_id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "forum",
+                                  "wiki",
+                                  "zine",
+                                  "archive",
+                                  "mailing-list",
+                                  "blog",
+                                  "other"
+                                ]
+                              },
+                              "tags": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "lang": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "domain": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "snippet": {
+                                "type": "string"
+                              },
+                              "published_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "fetched_at": {
+                                "type": "integer"
+                              },
+                              "word_count": {
+                                "type": "integer"
+                              },
+                              "score": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "url",
+                              "title",
+                              "source_id",
+                              "kind",
+                              "tags",
+                              "domain",
+                              "snippet",
+                              "fetched_at",
+                              "word_count",
+                              "score"
+                            ]
+                          }
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "took_ms": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "torrents",
+                    "web"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/undernet/search": {
+      "get": {
+        "summary": "Undernet deep-web search",
+        "description": "BM25 full-text search with snippets and exact facet filters over the Undernet web index.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Query text"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "forum",
+                "wiki",
+                "zine",
+                "archive",
+                "mailing-list",
+                "blog",
+                "other"
+              ]
+            },
+            "description": "Page kind"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Curated source id"
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Tag"
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Language code"
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Domain"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Result limit"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Result offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Undernet search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "took_ms": {
+                      "type": "number"
+                    },
+                    "hits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "url": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "source_id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "forum",
+                              "wiki",
+                              "zine",
+                              "archive",
+                              "mailing-list",
+                              "blog",
+                              "other"
+                            ]
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "lang": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "domain": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "snippet": {
+                            "type": "string"
+                          },
+                          "published_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "fetched_at": {
+                            "type": "integer"
+                          },
+                          "word_count": {
+                            "type": "integer"
+                          },
+                          "score": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "url",
+                          "title",
+                          "source_id",
+                          "kind",
+                          "tags",
+                          "domain",
+                          "snippet",
+                          "fetched_at",
+                          "word_count",
+                          "score"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "total",
+                    "took_ms",
+                    "hits"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Undernet index is not attached on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/undernet/stats": {
+      "get": {
+        "summary": "Undernet index and frontier stats",
+        "responses": {
+          "200": {
+            "description": "Operational counters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "undernet": {
+                      "type": "object",
+                      "properties": {
+                        "schema_version": {
+                          "type": "integer"
+                        },
+                        "pages": {
+                          "type": "integer"
+                        },
+                        "sources": {
+                          "type": "integer"
+                        },
+                        "queued": {
+                          "type": "integer"
+                        },
+                        "fetching": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "skipped": {
+                          "type": "integer"
+                        },
+                        "tantivy_docs": {
+                          "type": "integer"
+                        },
+                        "last_fetched_at": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "undernet"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Undernet index is not attached on this server",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/undernet/sources": {
+      "get": {
+        "summary": "Curated Undernet sources",
+        "responses": {
+          "200": {
+            "description": "Curated sources from the last catalog sync",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "home": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "lang": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "tor": {
+                            "type": "boolean"
+                          },
+                          "notes": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "home",
+                          "kind",
+                          "tags",
+                          "tor"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Undernet index is not attached on this server",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }

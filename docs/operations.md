@@ -55,10 +55,45 @@ Defaults (`min_seeders = 1`, `cold_after_days = 30`, `forget_after_days = 90`) a
 production defaults; an accelerated copy run may use smaller windows to exercise cold/forget on
 young soak data and must be recorded as such in the soak report.
 
+## The Undernet (curated deep-web search)
+
+Undernet data lives beside the torrent index under the same data directory:
+`undernet.sqlite` (schema v1: sources, pages metadata, resumable frontier) and
+`undernet-tantivy-v1/` (BM25 index with bounded extracted page text). It is off until an
+operator reviews/imports a catalog and runs a crawl. The example catalog is
+[`deploy/undernet/catalog.example.json`](../deploy/undernet/catalog.example.json); catalogs are
+JSON files reviewed like code (check each source's robots.txt and terms).
+
+```bash
+# List sources from a catalog without touching the network:
+qntm --data-dir /data undernet sources --catalog /path/catalog.json
+# Bounded polite crawl; .onion or tor:true sources need a SOCKS5h proxy:
+qntm --data-dir /data --politeness gentle undernet crawl   --catalog /path/catalog.json --max-pages 50 --seconds 600   --tor-proxy socks5h://127.0.0.1:9050
+qntm --data-dir /data undernet search "fan zines" --kind archive --tag zines --limit 20
+qntm --data-dir /data undernet stats
+```
+
+Crawling obeys host-scoped include/exclude regexes and depth caps from the catalog, robots.txt
+(including `Crawl-delay`, failing closed if robots is unreachable), per-host pacing derived from
+`--politeness` (gentle 2 workers / 1 s per host, normal 4 / 500 ms, aggressive 8 / 200 ms),
+bounded response bytes/timeouts/retries, and page/time budgets. One crawler process should own
+an index at a time; in-flight claims are returned to the queue at start-up. `.onion` hosts and
+`tor: true` sources fail closed with `TorRequired` if no SOCKS5h proxy is configured. The API
+serves `GET /undernet/search?q=...&kind=&source=&tag=&lang=&domain=&limit=&offset=`,
+`GET /undernet/stats`, `GET /undernet/sources` and unified `GET /quantum/search?q=...` whenever
+the Undernet index is open (`serve` and `crawl --listen` attach it at start-up).
+
+Privacy/guardrails: no accounts, cookies or credentials are sent; only bounded extracted text,
+titles, tags, links and snippets are indexed (no raw pages/media); results link to the origin.
+Clearnet fetching rejects private/loopback/link-local/CGNAT/mapped addresses before connecting
+and on redirects, but DNS rebinding remains a residual risk — run public Undernet deployments on
+an isolated host/network. Live external and Tor crawls are not yet verified (see `docs/GAPS.md`).
+
 ## Backup
 
-Back up `/opt/qntm-core/data` (contains `store.sqlite` and `tantivy-v1/`) before schema changes,
-retention tests or cutover. The store is metadata-only; no keys or user config live there.
+Back up `/opt/qntm-core/data` (contains `store.sqlite`, `tantivy-v1/`, and if Undernet is used
+`undernet.sqlite` + `undernet-tantivy-v1/`) before schema changes, retention tests or cutover.
+The stores hold metadata plus bounded extracted web text; no keys or user config live there.
 
 ## Public cutover (only after both gates pass)
 

@@ -13,6 +13,7 @@ use qntm_dht::politeness::{PolitenessBudget, PolitenessSetting};
 use qntm_dht::{Dht, DhtConfig, MetadataFetcher, Sampler, format_info_hash, parse_info_hash};
 use qntm_index::{QntmIndex, RetentionPolicy, SearchQuery};
 use qntm_parse::parse_release;
+use qntm_undernet::{Catalog, CrawlConfig, CrawlPreset, WebIndex, WebSearchQuery, http_fetcher, run_crawl};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -122,6 +123,70 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:7010")]
         listen: String,
     },
+    /// The Undernet: focused deep-web crawler, scraper and search.
+    Undernet {
+        #[command(subcommand)]
+        command: UndernetCommand,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+enum UndernetCommand {
+    /// Crawl a community-curated catalog (robots.txt, per-host delay, optional Tor SOCKS5h).
+    Crawl {
+        /// Path to a qntm-undernet-catalog/v1 JSON file.
+        #[arg(long)]
+        catalog: PathBuf,
+        /// Stop after this many page fetches.
+        #[arg(long, default_value_t = 50)]
+        max_pages: usize,
+        /// Optional time budget in seconds (0 = until frontier empty or max pages).
+        #[arg(long, default_value_t = 0)]
+        seconds: u64,
+        /// Override source max crawl depth (capped at 8).
+        #[arg(long)]
+        max_depth: Option<u32>,
+        /// SOCKS5h Tor proxy for tor:true sources and .onion hosts (defaults to QNTM_TOR_PROXY).
+        #[arg(long)]
+        tor_proxy: Option<String>,
+        /// Allow loopback/private clearnet targets (local development only).
+        #[arg(long)]
+        allow_private: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Full-text search the Undernet web index.
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long)]
+        lang: Option<String>,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Undernet index, queue and source counters.
+    Stats {
+        #[arg(long)]
+        json: bool,
+    },
+    /// List curated sources from a catalog file or the indexed sources.
+    Sources {
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn now_secs() -> i64 {
@@ -153,6 +218,7 @@ async fn main() -> Result<()> {
             retention(&cli, *min_seeders, *cold_after_days, *forget_after_days, *json)
         }
         Command::Serve { listen } => serve(&cli, listen).await,
+        Command::Undernet { command } => undernet(&cli, command.clone()).await,
     }
 }
 
@@ -308,8 +374,11 @@ async fn crawl(
     let dht = Arc::new(Dht::start(cfg).await.context("starting the DHT client")?);
     let index = Arc::new(QntmIndex::open(&cli.data_dir).context("opening the index")?);
     if let Some(listen) = listen {
-        let state =
-            ApiState::new(Arc::clone(&index)).with_politeness(cli.politeness.budget()).with_dht(Arc::clone(&dht));
+        let web = Arc::new(WebIndex::open(&cli.data_dir).context("opening the Undernet index")?);
+        let state = ApiState::new(Arc::clone(&index))
+            .with_politeness(cli.politeness.budget())
+            .with_dht(Arc::clone(&dht))
+            .with_web(web);
         let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("binding {listen}"))?;
         eprintln!("qntm-api v{} listening on {}", env!("CARGO_PKG_VERSION"), listener.local_addr()?);
         tokio::spawn(async move {
@@ -421,8 +490,131 @@ async fn serve(cli: &Cli, listen: &str) -> Result<()> {
         PolitenessSetting::Aggressive => "aggressive",
     };
     let index = Arc::new(QntmIndex::open(&cli.data_dir).context("opening the index")?);
-    let state = ApiState::new(index).with_politeness(budget);
+    let web = Arc::new(WebIndex::open(&cli.data_dir).context("opening the Undernet index")?);
+    let state = ApiState::new(index).with_politeness(budget).with_web(web);
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("binding {listen}"))?;
     println!("qntm-api v{} listening on {} (politeness: {setting})", env!("CARGO_PKG_VERSION"), listener.local_addr()?);
     qntm_api::serve(listener, state).await.context("serving qntm-api")
+}
+
+async fn undernet(cli: &Cli, command: UndernetCommand) -> Result<()> {
+    match command {
+        UndernetCommand::Crawl { catalog, max_pages, seconds, max_depth, tor_proxy, allow_private, json } => {
+            let catalog = Catalog::load(&catalog).context("loading Undernet catalog")?;
+            let preset = match cli.politeness {
+                PolitenessArg::Gentle => CrawlPreset::Gentle,
+                PolitenessArg::Normal => CrawlPreset::Normal,
+                PolitenessArg::Aggressive => CrawlPreset::Aggressive,
+            };
+            let mut config = CrawlConfig::for_preset(preset);
+            config.max_pages = max_pages.max(1);
+            if let Some(depth) = max_depth {
+                config.max_depth = depth.min(8);
+            }
+            if let Some(proxy) = tor_proxy {
+                config.tor_proxy = Some(proxy);
+            }
+            config.allow_private = allow_private;
+            if seconds > 0 {
+                config.time_budget = Some(Duration::from_secs(seconds));
+            }
+            let fetcher = http_fetcher(&config).context("building the Undernet fetcher")?;
+            let index = Arc::new(WebIndex::open(&cli.data_dir).context("opening the Undernet index")?);
+            let report =
+                run_crawl(index, Arc::new(fetcher), &catalog, config).await.context("Undernet crawl failed")?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "undernet crawl: sources={} discovered={} fetched={} indexed={} skipped={} failed={} robots_blocked={} tor_requests={} pages_total={} queued={} queue_failed={} queue_skipped={} ({} ms)",
+                    report.sources,
+                    report.discovered,
+                    report.fetched,
+                    report.indexed,
+                    report.skipped,
+                    report.failed,
+                    report.robots_blocked,
+                    report.tor_requests,
+                    report.pages_total,
+                    report.queued,
+                    report.queue_failed,
+                    report.queue_skipped,
+                    report.duration_ms
+                );
+            }
+        }
+        UndernetCommand::Search { query, limit, offset, kind, source, tag, lang, domain, json } => {
+            let index = WebIndex::open(&cli.data_dir).context("opening the Undernet index")?;
+            let results = index
+                .search(&WebSearchQuery { text: query, kind, source, tag, lang, domain, limit, offset })
+                .context("Undernet search failed")?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            } else {
+                println!("{} hit(s) in {:.1} ms", results.total, results.took_ms);
+                for hit in &results.hits {
+                    println!("{}  [{}:{}]  {}", hit.url, hit.kind, hit.source_id, hit.title);
+                    if !hit.snippet.is_empty() {
+                        println!("    {}", hit.snippet.replace('\n', " "));
+                    }
+                }
+            }
+        }
+        UndernetCommand::Stats { json } => {
+            let index = WebIndex::open(&cli.data_dir).context("opening the Undernet index")?;
+            let stats = index.stats().context("Undernet stats failed")?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&stats)?);
+            } else {
+                println!(
+                    "undernet: pages={} sources={} queued={} fetching={} failed={} skipped={} tantivy_docs={} schema=v{}",
+                    stats.pages,
+                    stats.sources,
+                    stats.queued,
+                    stats.fetching,
+                    stats.failed,
+                    stats.skipped,
+                    stats.tantivy_docs,
+                    stats.schema_version
+                );
+            }
+        }
+        UndernetCommand::Sources { catalog, json } => {
+            if let Some(path) = catalog {
+                let catalog = Catalog::load(&path).context("loading Undernet catalog")?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&catalog.sources)?);
+                } else {
+                    for source in &catalog.sources {
+                        println!(
+                            "{}  [{}]  {}  {}{}",
+                            source.id,
+                            source.kind,
+                            source.home,
+                            source.tags.join(","),
+                            if source.tor { "  tor" } else { "" }
+                        );
+                    }
+                }
+            } else {
+                let index = WebIndex::open(&cli.data_dir).context("opening the Undernet index")?;
+                let sources = index.list_sources().context("listing Undernet sources failed")?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&sources)?);
+                } else {
+                    for source in &sources {
+                        println!(
+                            "{}  [{}]  {}  {}{}",
+                            source.id,
+                            source.kind,
+                            source.home,
+                            source.tags.join(","),
+                            if source.tor { "  tor" } else { "" }
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
